@@ -31,11 +31,11 @@ def save(fig, name):
 
 
 # --- Epic status (tasks per epic: done, active, to do) as of 2026-11-22 ---------------------
-EPICS = [  # (name, done by end of SD1, winter break sprint, later in SD2), Jira export 2026-11-22
+EPICS = [  # (name, done by end of SD1, winter break sprint, later in SD2), Jira backlog 2026-11-30
     ("Infrastructure and Tooling", 8, 1, 0),
     ("Dataset Acquisition", 5, 0, 0),
     ("Core Data Model", 5, 0, 5),
-    ("Adapter Layer", 5, 1, 1),
+    ("Adapter Layer", 5, 2, 0),
     ("Degrading Operators", 4, 3, 0),
     ("Preserving Operators", 5, 1, 0),
     ("Mutation Engine", 4, 0, 1),
