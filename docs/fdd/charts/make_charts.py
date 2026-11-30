@@ -94,8 +94,8 @@ TIMELINE = [
     ("S1", date(2026, 9, 29), date(2026, 10, 13), "done", "Setup, corpus survey, interfaces, feasibility study"),
     ("S2", date(2026, 10, 13), date(2026, 10, 27), "done", "Models, loader, corpus freeze, adapters, first operators"),
     ("S3", date(2026, 10, 27), date(2026, 11, 10), "done", "DeepEval adapter, runner, cache, retries, all core statistics, CLI"),
-    ("S4", date(2026, 11, 10), date(2026, 11, 24), "done", "Ragas, pilots, negation, Ollama, resumption, rate limits, FDD"),
-    ("S5", date(2026, 12, 7), date(2027, 1, 11), "now", "Winter break: pilot fixes, first full audit, findings"),
+    ("S4", date(2026, 11, 10), date(2026, 12, 11), "done", "Ragas, pilots, negation, Ollama, resumption, rate limits, FDD"),
+    ("S5", date(2026, 12, 12), date(2027, 1, 11), "now", "Winter break: pilot fixes, first full audit, findings"),
     ("S6", date(2027, 1, 12), date(2027, 1, 26), "sd2", "Database, results API, Nuxt scaffold, presentation"),
     ("S7", date(2027, 1, 26), date(2027, 2, 9), "sd2", "Profile view, first review round"),
     ("S8", date(2027, 2, 9), date(2027, 2, 23), "sd2", "Comparison view, second review round, agreement"),
@@ -117,8 +117,8 @@ def timeline():
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.set_xlim(mdates.date2num(date(2026, 9, 20)), mdates.date2num(date(2027, 8, 15)))
-    ax.axvline(mdates.date2num(date(2026, 11, 24)), color="#b3304d", lw=1.2, ls="--")
-    ax.text(mdates.date2num(date(2026, 11, 24)) + 2, len(TIMELINE) - 0.4, "FDD submitted", color="#b3304d", fontsize=9.5)
+    ax.axvline(mdates.date2num(date(2026, 12, 1)), color="#b3304d", lw=1.2, ls="--")
+    ax.text(mdates.date2num(date(2026, 12, 1)) + 2, len(TIMELINE) - 0.4, "FDD due", color="#b3304d", fontsize=9.5)
     ax.spines[["top", "right"]].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=COLORS[k]) for k in ("done", "now", "sd2")]
     ax.legend(handles, ["Done", "Winter break sprint", "Planned, SD2"], frameon=False,
@@ -205,6 +205,36 @@ def tests_chart(counts):
     save(fig, "chart_tests.png")
 
 
+# --- Budget -----------------------------------------------------------------------------------
+BUDGET = [  # (item, spent in SD1, planned for SD2 at the upper estimate), US dollars
+    ("OpenAI API", 10, 150),
+    ("Hosting", 0, 120),
+    ("Local models (Ollama)", 0, 0),
+    ("GitHub, Actions", 0, 0),
+    ("Jira, Confluence", 0, 0),
+    ("Figma, Discord", 0, 0),
+]
+
+
+def budget():
+    fig, ax = plt.subplots(figsize=(7, 3.4))
+    names = [b[0] for b in BUDGET][::-1]
+    spent = np.array([b[1] for b in BUDGET][::-1])
+    planned = np.array([b[2] for b in BUDGET][::-1])
+    y = np.arange(len(names))
+    ax.barh(y, spent, color=DONE, label="Spent in Senior Design I (estimate)")
+    ax.barh(y, planned, left=spent, color=TODO, label="Planned for Senior Design II (upper estimate)")
+    for i in range(len(names)):
+        total = spent[i] + planned[i]
+        ax.text(total + 3, i, f"${total}" if total else "$0 (free)", va="center", fontsize=10, color=MUTED)
+    ax.set_yticks(y, names)
+    ax.set_xlabel("US dollars")
+    ax.set_xlim(0, 200)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False, loc="lower right", fontsize=9.5)
+    save(fig, "chart_budget.png")
+
+
 if __name__ == "__main__":
     import json
     import sys
@@ -212,6 +242,7 @@ if __name__ == "__main__":
     epic_status()
     velocity()
     timeline()
+    budget()
     dose_response()
     for row in palette():
         print("palette", row[0], row[1], f"white {row[2]:.2f}", f"page {row[3]:.2f}")
