@@ -1,195 +1,194 @@
-"""Use case diagrams (Figures 3, 4 and 5), drawn by hand so the lines stay straight and readable.
+"""Use case diagrams (Figures 3, 4 and 5), drawn with the kit in charts/uml.py.
 
 Run from docs/fdd:  python charts/use_cases.py
 Writes diagrams/uc_overall.png, diagrams/uc_audit.png and diagrams/uc_review.png.
 
-Each figure is drawn at the size it is printed (6.5 in wide), so every font size below is the size
-on the page. One data unit is 0.1 inch. Colors and font match diagrams/_style.iuml, so these sit
-next to the PlantUML diagrams without looking different.
+Oval sizes come from their text, every association line ends exactly on an oval's outline, and each
+actor's name sits on the side no line touches (see charts/uml.py for the shared conventions).
+Dashed ovals are planned: "(Sprint 5)" for the winter break sprint, "(SD2)" for Senior Design II.
 """
 
-import matplotlib
+import math
+import sys
+from pathlib import Path
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Ellipse, FancyBboxPatch
+sys.path.insert(0, str(Path(__file__).parent))
+from uml import Canvas  # noqa: E402
 
-INK = "#33415c"
-TITLE = "#1f2a44"
-FILL = "#eef3fa"
-MUTED = "#5b6270"
-FONT = 10.5
 OUT = "diagrams/"
-plt.rcParams.update({"font.family": "Arial"})
+GAP = 7.5  # between the two columns of ovals, room for a dependency label
 
 
-class Canvas:
-    def __init__(self, width_units, height_units):
-        self.fig = plt.figure(figsize=(width_units / 10, height_units / 10), dpi=300)
-        self.ax = self.fig.add_axes([0, 0, 1, 1])
-        self.ax.set_xlim(0, width_units)
-        self.ax.set_ylim(0, height_units)
-        self.ax.axis("off")
-
-    def system(self, x, y, w, h, title):
-        """System boundary with its name in the bottom-right corner."""
-        self.ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=1",
-                                         fc="#f8fafc", ec="#8a94a6", lw=1.1))
-        self.ax.text(x + w - 1, y + 1.2, title, fontsize=FONT + 1, weight="bold", color=TITLE,
-                     ha="right")
-
-    def actor(self, x, y, label, side="below"):
-        """Stick figure: head at (x, y + 2.2), feet at y - 2. Lines attach at (x +- 1.1, y + 0.9)."""
-        kw = dict(color=INK, lw=1.1)
-        self.ax.add_patch(plt.Circle((x, y + 2.2), 0.65, fc="white", ec=INK, lw=1.1, zorder=4))
-        self.ax.plot([x, x], [y + 1.55, y - 0.6], **kw)
-        self.ax.plot([x - 1.1, x + 1.1], [y + 0.9, y + 0.9], **kw)
-        self.ax.plot([x, x - 0.9], [y - 0.6, y - 2.0], **kw)
-        self.ax.plot([x, x + 0.9], [y - 0.6, y - 2.0], **kw)
-        box = dict(fc="white", ec="none", pad=0.5)
-        if side == "below":
-            self.ax.text(x, y - 2.5, label, ha="center", va="top", fontsize=FONT, color=TITLE,
-                         zorder=5, bbox=box)
-        else:
-            self.ax.text(x + 1.8, y + 0.4, label, ha="left", va="center", fontsize=FONT,
-                         color=TITLE, zorder=5, bbox=box)
-
-    def uc(self, x, y, label, planned=False, w=19.0, h=5.0):
-        self.ax.add_patch(Ellipse((x, y), w, h, fc="white" if planned else FILL, ec=INK, lw=1.0,
-                                  ls=(0, (4, 2.5)) if planned else "-", zorder=2))
-        self.ax.text(x, y, label, ha="center", va="center", fontsize=FONT, color=TITLE,
-                     linespacing=1.1, zorder=3)
-
-    def line(self, x1, y1, x2, y2):
-        self.ax.plot([x1, x2], [y1, y2], color=INK, lw=0.9, zorder=1)
-
-    def dep(self, x1, y1, x2, y2, label, lx, ly, ha="center"):
-        """Dashed dependency arrow (include or extend) from (x1, y1) to (x2, y2)."""
-        self.ax.annotate("", xy=(x2, y2), xytext=(x1, y1), zorder=1,
-                         arrowprops=dict(arrowstyle="->", ls=(0, (4, 2.5)), color=INK, lw=0.9))
-        self.ax.text(lx, ly, label, fontsize=FONT - 1, color=MUTED, ha=ha, va="center", zorder=3)
-
-    def note(self, x, y, text):
-        self.ax.text(x, y, text, ha="center", va="center", fontsize=FONT - 1, color=MUTED,
-                     style="italic")
-
-    def save(self, name):
-        self.fig.savefig(OUT + name, facecolor="white", bbox_inches="tight", pad_inches=0.04)
-        plt.close(self.fig)
+def oval_size(c, labels):
+    """One width and height that fits every label in ``labels`` inside an ellipse."""
+    w = h = 0.0
+    for s in labels:
+        tw, th = c.measure(s)
+        hh = th + 2.8
+        ww = tw / math.sqrt(0.89 - (th / hh) ** 2)
+        w, h = max(w, ww), max(h, hh)
+    return w, h
 
 
-W, H = 19.0, 5.0  # default oval size
+def column(c, x, top, rows, items, w, h):
+    """Draw ``items`` [(label, planned, row)] in a column centred on ``x``; row spacing is
+    ``rows``. Returns {label: oval}."""
+    ovals = {}
+    for label, planned, row in items:
+        ovals[label] = c.usecase(x, top - row * rows, label, w, h, planned)
+    return ovals
+
+
+def near_end(oval, point):
+    """The end of ``oval`` that faces ``point``. A line from an actor to the near end of each
+    oval in a column can't cross any other oval in that column."""
+    cx, cy, a, _ = oval
+    return (cx - a, cy) if point[0] < cx else (cx + a, cy)
+
+
+def connect(c, point, ovals):
+    for oval in ovals:
+        c.line([point, near_end(oval, point)])
 
 
 def overall():
     """Figure 3: every use case, with what works today and what is planned."""
-    c = Canvas(65, 57)
-    c.system(9.6, 3.6, 46.2, 44.6, "MTLJ judge audit system")
-    L, R = 20.0, 44.5
-    rows = [43.5, 37.5, 31.5, 25.5, 19.5, 13.5, 7.5]
-    left = [
-        ("Run an audit", False),
-        ("Resume an\ninterrupted audit", True),
-        ("Read rates with\nintervals", False),
-        ("Wrap a judge\nin an adapter", False),
-        ("View a judge profile\n(dashboard)", True),
-        ("Compare two judges\nor two versions", True),
-        ("Inspect a missed\nmutant", True),
-    ]
-    for y, (label, planned) in zip(rows, left):
-        c.uc(L, y, label, planned)
-    c.uc(R, rows[0], "Gate a prompt change\non audit results", planned=True)
-    c.uc(R, rows[2], "Configure an audit\n(dataset, judge,\nbattery, N)", h=6.2)
-    c.uc(R, rows[5], "Review a sample\nof mutants", planned=True)
+    c = Canvas(90, 80)
+    left = [("Run an audit", False, 0),
+            ("Resume an\ninterrupted audit\n(Sprint 5)", True, 1),
+            ("Read rates with\nintervals", False, 2),
+            ("Wrap a judge\nin an adapter", False, 3),
+            ("View a judge profile\n(dashboard, SD2)", True, 4),
+            ("Compare two judges\nor versions (SD2)", True, 5),
+            ("Inspect a missed\nmutant (SD2)", True, 6)]
+    right = [("Gate a prompt change\non audit results\n(SD2 stretch goal)", True, 0),
+             ("Configure an audit\n(dataset, judge,\nbattery, N)", False, 1.3),
+             ("Review a sample\nof mutants (SD2)", True, 5.5)]
+    lw, lh = oval_size(c, [s for s, *_ in left])
+    rw, rh = oval_size(c, [s for s, *_ in right])
+    h = max(lh, rh)
+    rows = h + 1.1
+    name_w, _ = c.measure("ML / LLM\nengineer")
+    ex = name_w + 2.6
+    lx = ex + 6.0 + lw / 2
+    rx = lx + lw / 2 + GAP + rw / 2
+    top = 6 * rows + 5.5
+    c.boundary(lx - lw / 2 - 1.5, 1.0, (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
+               top + h / 2 + 1.5 - 1.0, "MTLJ judge audit system")
+    L = column(c, lx, top, rows, left, lw, h)
+    R = column(c, rx, top, rows, right, rw, h)
 
-    c.actor(4.0, 25.5, "ML / LLM\nengineer")
-    for y in rows:
-        c.line(5.1, 26.4, L - W / 2, y)
-    c.actor(60.0, rows[0] - 0.6, "CI pipeline")
-    c.line(58.9, rows[0] + 0.3, R + W / 2, rows[0])
-    c.actor(60.0, rows[5] - 0.6, "Team\nannotator")
-    c.line(58.9, rows[5] + 0.3, R + W / 2, rows[5])
-    c.actor(L, 51.8, "Judge backend (hosted API or Ollama)", side="right")
-    c.line(L, 49.8, L, rows[0] + H / 2)  # running an audit calls the judge
+    hands = c.actor(ex, top - 3 * rows, "ML / LLM\nengineer", side="left")
+    connect(c, hands["right"], L.values())
+    ax_ = rx + rw / 2 + 6.0
+    for label, oval in (("CI pipeline", R[right[0][0]]), ("Team\nannotator", R[right[2][0]])):
+        a = c.actor(ax_, oval[1] - 0.9, label, side="below")
+        c.line([a["left"], near_end(oval, a["left"])])
+    run = L["Run an audit"]
+    a = c.actor(lx, top + h / 2 + 7.5, "Judge backend (Ollama or OpenAI API)", side="right")
+    c.line([a["bottom"], c.edge(run, a["bottom"])])
 
-    c.dep(R - W / 2, rows[0], L + W / 2, rows[0], "«include»", (L + R) / 2, rows[0] + 2.1)
-    c.dep(L + 5.5, rows[0] - H / 2 + 0.2, R - 6.0, rows[2] + 3.0, "«include»",
-          (L + R) / 2 + 1.5, (rows[0] + rows[2]) / 2 + 0.4, ha="left")
-    c.note(32.5, 1.6, "Solid ovals work today from the command line. Dashed ovals are planned: "
-           "resume in the\nwinter break sprint, the rest in Senior Design II.")
-    c.save("uc_overall.png")
+    gate, config = R[right[0][0]], R[right[1][0]]
+    c.depends(near_end(gate, run[:2]), near_end(run, gate[:2]), "«include»", side=-1)
+    start = c.edge(run, (config[0] - config[2], config[1]))
+    c.depends(start, near_end(config, start), "«include»", side=1)
+    c.save(OUT + "uc_overall.png")
 
 
 def audit():
     """Figure 4: the parts of running an audit."""
-    c = Canvas(65, 63)
-    c.system(10.0, 6.0, 46.5, 55.0, "Run an audit (detail)")
-    L, R = 21.0, 45.0
-    a = [56.5, 50.0, 43.5, 37.0, 30.5, 18.0]  # left column
-    c.uc(L, a[0], "Choose dataset\n(gold, corpus-v1, file)")
-    c.uc(L, a[1], "Choose operator battery\nand intensities")
-    c.uc(L, a[2], "Set samples, seed,\nconcurrency")
-    c.uc(L, a[3], "Confirm a large run\n(over 1,000 scorings)")
-    c.uc(L, a[4], "Print summary\n(audit show)")
-    c.uc(L, a[5], "Score originals and\nmutants N times")
-    b = {"validate": 50.0, "generate": 37.0, "write": 29.0, "cache": 18.0, "retry": 11.5}
-    c.uc(R, b["validate"], "Validate settings\nbefore any call")
-    c.uc(R, b["generate"], "Generate mutants\nwith provenance")
-    c.uc(R, b["write"], "Write run directory\nand results.json")
-    c.uc(R, b["cache"], "Answer from response\ncache or fixtures", w=20)
-    c.uc(R, b["retry"], "Retry transient\nfailures")
+    c = Canvas(90, 90)
+    left = [("Choose dataset\n(gold, corpus-v1, file)", False, 0),
+            ("Choose operator battery\nand intensities", False, 1),
+            ("Set samples, seed,\nconcurrency", False, 2),
+            ("Confirm a large run\n(over 1,000 scorings)", False, 3),
+            ("Print summary\n(audit show)", False, 4),
+            ("Score originals and\nmutants N times", False, 6)]
+    right = [("Validate settings\nbefore any call", False, 1),
+             ("Generate mutants\nwith provenance", False, 4.6),
+             ("Write run directory\nand results.json", False, 5.6),
+             ("Answer from response\ncache or fixtures\n(Sprint 5)", True, 6.6),
+             ("Retry transient\nfailures", False, 7.6)]
+    lw, lh = oval_size(c, [s for s, *_ in left])
+    rw, rh = oval_size(c, [s for s, *_ in right])
+    h = max(lh, rh)
+    rows = h + 0.9
+    name_w, _ = c.measure("ML / LLM\nengineer")
+    ex = name_w + 2.6
+    lx = ex + 6.0 + lw / 2
+    rx = lx + lw / 2 + GAP + 1.5 + rw / 2
+    top = 7.6 * rows + h / 2 + 9.0
+    bottom = top - 7.6 * rows - h / 2 - 3.6  # room for the boundary's name
+    c.boundary(lx - lw / 2 - 1.5, bottom, (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
+               top + h / 2 + 1.5 - bottom, "Run an audit (detail)")
+    L = column(c, lx, top, rows, left, lw, h)
+    R = column(c, rx, top, rows, right, rw, h)
 
-    c.actor(4.0, 37.0, "ML / LLM\nengineer")
-    for y in a:
-        c.line(5.1, 37.9, L - W / 2, y)
-    c.actor(L, 2.4, "Judge backend (hosted API or Ollama)", side="right")
-    c.line(L, 5.25, L, a[5] - H / 2)
+    hands = c.actor(ex, top - 3 * rows, "ML / LLM\nengineer", side="left")
+    connect(c, hands["right"], L.values())
+    score = L[left[5][0]]
+    a = c.actor(lx, bottom - 4.5, "Judge backend (Ollama or OpenAI API)", side="right")
+    c.line([a["top"], c.edge(score, a["top"])])
 
-    # Every setting includes validation (one label for the three arrows).
-    for y in a[:3]:
-        dy = (y - b["validate"]) * 0.18
-        c.dep(L + W / 2 - 0.4, y - dy, R - W / 2 + 0.2, b["validate"] + dy * 0.6, "", 0, 0)
-    c.ax.text(33.0, 55.3, "«include»", fontsize=FONT - 1, color=MUTED, ha="center", va="center")
-    # Scoring includes generating the mutants and writing the run directory ...
-    c.dep(L + 6.0, a[5] + 2.0, R - 7.5, b["generate"] - 2.1, "", 0, 0)
-    c.dep(L + 8.5, a[5] + 1.3, R - W / 2 + 0.6, b["write"] - 0.9, "", 0, 0)
-    c.ax.text(36.0, 24.6, "«include»", fontsize=FONT - 1, color=MUTED, ha="left", va="center")
-    # ... and is extended by stored scores and by retries.
-    c.dep(R - 10.0, b["cache"], L + W / 2, a[5], "", 0, 0)
-    c.dep(R - W / 2 + 0.5, b["retry"] + 0.9, L + W / 2 - 1.5, a[5] - 1.6, "", 0, 0)
-    c.ax.text(34.2, 15.9, "«extend»", fontsize=FONT - 1, color=MUTED, ha="center", va="center")
-    c.save("uc_audit.png")
+    validate = R[right[0][0]]
+    for (label, _, _), side in zip(left[:3], (1, 1, -1)):
+        o = L[label]
+        start = c.edge(o, (o[0] + 100, o[1]))  # each arrow leaves its oval's right end
+        c.depends(start, c.edge(validate, start), "«include»", side=side, t=0.4)
+    for (label, _, _), kind, side in zip(right[1:], ("«include»", "«include»", "«extend»",
+                                                    "«extend»"), (1, 1, -1, -1)):
+        o = R[label]
+        if kind == "«include»":
+            start = c.edge(score, o[:2])
+            c.depends(start, c.edge(o, start), kind, side=side)
+        else:
+            start = c.edge(o, score[:2])
+            c.depends(start, c.edge(score, start), kind, side=-side)
+    c.save(OUT + "uc_audit.png")
 
 
 def review():
     """Figure 5: the dashboard and the validation study (Senior Design II)."""
-    c = Canvas(65, 60)
-    L, R = 24.0, 46.5
-    # Validation study, top.
-    c.system(13.0, 31.5, 44.0, 26.5, "Validation study (SD2)")
-    v = [53.0, 46.0, 39.0]
-    c.uc(L, v[0], "Draw a stratified\nsample (100+ edits)", planned=True)
-    c.uc(L, v[1], "Compute agreement\n(kappa or alpha)", planned=True)
-    c.uc(L, v[2], "Fix or drop weak\noperators", planned=True)
-    c.uc(R, v[0], "Label whether the\nexpected direction holds", planned=True, w=21)
-    c.actor(5.0, 45.4, "Product\nOwner")
-    for y in v:
-        c.line(6.1, 46.3, L - W / 2, y)
-    c.actor(61.0, v[0] - 0.6, "Team\nannotator")
-    c.line(59.9, v[0] + 0.3, R + 21 / 2, v[0])
-    # Dashboard, bottom.
-    c.system(13.0, 1.0, 44.0, 27.5, "Dashboard (SD2)")
-    d = [24.0, 17.5, 11.0, 4.5]
-    c.uc(L, d[0], "Open a run's\njudge profile", planned=True)
-    c.uc(L, d[1], "Compare two runs", planned=True)
-    c.uc(L, d[2], "View dose-response\ncurves", planned=True)
-    c.uc(L, d[3], "Download results.json", planned=True)
-    c.uc(R, d[1], "Open the mutant\nexplorer", planned=True)
-    c.dep(R - W / 2 + 0.6, d[1] + 1.0, L + W / 2 - 1.2, d[0] - 1.6, "«extend»", 37.5, 22.6)
-    c.actor(5.0, 14.4, "ML / LLM\nengineer")
-    for y in d:
-        c.line(6.1, 15.3, L - W / 2, y)
-    c.save("uc_review.png")
+    c = Canvas(90, 90)
+    study = [("Draw a stratified\nsample (100+ edits)", True, 0),
+             ("Compute agreement\n(kappa or alpha)", True, 1),
+             ("Fix or drop weak\noperators", True, 2)]
+    label_oval = [("Label whether the\nexpected direction holds", True, 0)]
+    dash = [("Open a run's\njudge profile", True, 0), ("Compare two runs", True, 1),
+            ("View dose-response\ncurves", True, 2), ("Download results.json", True, 3)]
+    explorer = [("Open the mutant\nexplorer", True, 1)]
+    lw, lh = oval_size(c, [s for s, *_ in study + dash])
+    rw, rh = oval_size(c, [s for s, *_ in label_oval + explorer])
+    h = max(lh, rh)
+    rows = h + 1.1
+    name_w, _ = c.measure("ML / LLM\nengineer")
+    ex = name_w + 2.6
+    lx = ex + 6.0 + lw / 2
+    rx = lx + lw / 2 + GAP + rw / 2
+    x0, x1 = lx - lw / 2 - 1.5, rx + rw / 2 + 1.5
+
+    dash_top = 3 * rows + h / 2 + 4.0
+    c.boundary(x0, 1.0, x1 - x0, dash_top + h / 2 + 1.5 - 1.0, "Dashboard (SD2)")
+    D = column(c, lx, dash_top, rows, dash, lw, h)
+    E = column(c, rx, dash_top, rows, explorer, rw, h)
+    hands = c.actor(ex, dash_top - 1.5 * rows, "ML / LLM\nengineer", side="left")
+    connect(c, hands["right"], D.values())
+    profile, expl = D[dash[0][0]], E[explorer[0][0]]
+    start = c.edge(expl, profile[:2])
+    c.depends(start, c.edge(profile, start), "«extend»", side=-1)
+
+    study_bottom = dash_top + h / 2 + 4.5
+    study_top = study_bottom + 1.5 + 2 * rows + h + 3.5
+    c.boundary(x0, study_bottom, x1 - x0, study_top - study_bottom, "Validation study (SD2)")
+    first = study_top - 1.5 - h / 2
+    S = column(c, lx, first, rows, study, lw, h)
+    A = column(c, rx, first, rows, label_oval, rw, h)
+    hands = c.actor(ex, first - rows, "Product\nOwner", side="left")
+    connect(c, hands["right"], S.values())
+    lab = A[label_oval[0][0]]
+    a = c.actor(rx + rw / 2 + 6.0, lab[1] - 0.9, "Team\nannotator", side="below")
+    c.line([a["left"], near_end(lab, a["left"])])
+    c.save(OUT + "uc_review.png")
 
 
 if __name__ == "__main__":
