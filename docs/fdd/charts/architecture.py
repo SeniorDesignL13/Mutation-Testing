@@ -15,7 +15,7 @@ OUT = "diagrams/"
 
 
 def components():
-    c = Canvas(65, 79)
+    c = Canvas(65, 79, font=10)
 
     # Interfaces
     c.package(1.5, 67.0, 62.0, 8.5, "Interfaces")
@@ -24,7 +24,7 @@ def components():
     c.component(54.0, 71.2, 17, 6, "FastAPI service\n(results API in SD2)")
 
     # Core engine
-    c.package(1.5, 25.0, 41.0, 37.0, "Core engine (Python 3.12, Pydantic)")
+    tab_end = c.package(1.5, 25.0, 41.0, 37.0, "Core engine")
     c.component(11.5, 56.0, 18, 6, "RAGTruth loader\nand sanity checks")
     c.component(32.0, 56.0, 17, 6, "Operator registry\n(spaCy, NLTK)")
     c.component(11.5, 45.0, 18, 6, "Mutation generator\nand validity filter")
@@ -32,7 +32,7 @@ def components():
     c.component(11.5, 32.5, 18, 8, "Async judge runner\n(rate limit, retry,\ncache, fixtures,\nresume)")
 
     # Stores
-    c.database(49.0, 57.0, 11, 7, "PostgreSQL 16\n(schema in SD2)")
+    c.database(49.0, 57.0, 11, 7, "PostgreSQL 16\n(SD2)", planned=True)
     c.database(54.0, 43.0, 16, 8, "Run directory\n(evaluations.jsonl,\nresults.json)")
     c.database(54.0, 31.0, 15, 6.5, "Response cache\n(SQLite)")
 
@@ -47,7 +47,9 @@ def components():
     c.component(55.25, 5.6, 14.5, 5.0, "Ollama\n(all audits)")
 
     # Connections
-    c.arrow([(11.5, 68.2), (11.5, 59.0)], "runs the audit", dx=1.2, dy=2.0, ha="left")
+    # The CLI drives the whole engine, so its arrow ends on the package, clear of the tab.
+    cli_x = max(tab_end + 2.0, 16.0)
+    c.arrow([(cli_x, 68.2), (cli_x, 62.0)], "runs the audit", dx=1.0, dy=0, ha="left")
     c.arrow([(11.5, 53.0), (11.5, 48.0)], "records", dx=1.0, dy=0, ha="left")
     c.arrow([(26.5, 53.0), (19.0, 48.0)])
     c.arrow([(11.5, 42.0), (11.5, 36.5)], "mutants", dx=1.0, dy=0, ha="left")
@@ -65,7 +67,7 @@ def components():
 
 
 def deployment():
-    c = Canvas(65, 57)
+    c = Canvas(65, 57, font=10)
 
     # The developer's machine, where everything runs today.
     c.node(1.5, 2.0, 33.0, 51.0, "Laptop or Senior Design lab PC")
@@ -82,24 +84,22 @@ def deployment():
     c.arrow([(17.25, 13.0), (19.5, 13.0)])
 
     # GitHub: code, CI and dependency updates.
-    c.cloud(38.0, 29.5, 25.5, 25.5, "GitHub")
+    c.service(38.0, 29.5, 25.5, 25.5, "GitHub")
     c.component(50.75, 49.0, 21, 5, "Dependabot")
     c.component(50.75, 41.5, 21, 5, "Repository\n+ branch protection")
     c.component(50.75, 34.0, 21, 5, "Actions CI (lint, tests,\nbuild; Compose Postgres)")
     c.arrow([(50.75, 46.5), (50.75, 44.0)])
     c.arrow([(50.75, 39.0), (50.75, 36.5)])
 
-    # Where the dashboard will be published (decided in Sprint 6).
-    c.node(38.0, 10.5, 24.3, 13.5, "Target host (SD2, to decide)")
-    c.component(44.1, 14.9, 11.5, 7.0, "A: GitHub Pages\nstatic site with\nbundled results",
-                planned=True)
-    c.component(56.2, 14.9, 11.5, 7.0, "B: container\nhost + managed\nPostgreSQL",
+    # Where the dashboard is published in Senior Design II (option A in Section 17.2).
+    c.node(38.0, 10.5, 24.3, 13.5, "GitHub Pages (SD2)", planned=True)
+    c.component(50.15, 15.4, 20.0, 6.5, "Static dashboard\n+ bundled results.json",
                 planned=True)
     c.arrow([(50.75, 31.5), (50.75, 25.2)], "deploy on a\ntagged release", dx=-0.8, dy=-0.5,
             ha="right", dashed=True)
 
     # The hosted judge model, called straight from the CLI.
-    c.cloud(38.0, 1.5, 25.5, 6.0, "")
+    c.service(38.0, 1.5, 25.5, 6.0, "")
     c.text(50.75, 4.5, "OpenAI API (optional)", weight="bold")
     c.arrow([(34.0, 44.0), (36.6, 44.0), (36.6, 4.5), (38.0, 4.5)])
     c.save(OUT + "deploy.png")

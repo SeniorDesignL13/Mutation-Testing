@@ -18,9 +18,9 @@ partition "3. Execution" {
   note right
     Up to 4 calls in flight.
     Each scoring: a stored score
-    (cache or fixture) or a live
-    call, retried on a transient
-    error.
+    (response cache or fixtures)
+    or a live call, retried
+    on a transient error.
   end note
   :Stream each scoring to evaluations.jsonl;
 }

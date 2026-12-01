@@ -7,10 +7,10 @@ autonumber
 participant "CLI" as CLI
 participant "run_\naudit" as Audit
 participant "Runner" as Run
-participant "Cache or\nfixtures" as Cache
+participant "Response\ncache or\nfixtures" as Cache
 participant "Judge\nadapter" as Judge
 participant "Judge\nbackend" as Back
-[-> CLI : audit run
+[-> CLI : mtlj audit\nrun
 CLI -> CLI : validate\nsettings\n(exit 2)
 CLI -> CLI : generate\nmutants;\nconfirm if\n> 1,000
 CLI -> Audit : run_audit

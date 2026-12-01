@@ -19,7 +19,7 @@ Confirming --> e3 : declined\n(exit 1)
 Confirming --> Scoring : confirmed
 Scoring --> Analyzing : all scorings\ndone
 Scoring --> Aborted : 20 failures in a\nrow, Ctrl+C,\nSIGTERM or SIGHUP
-Aborted --> Scoring : mtlj audit resume\n(winter break sprint)
+Aborted -[dashed]-> Scoring : mtlj audit resume\n(Sprint 5)
 Aborted --> e4 : status aborted\n(exit 1)
 Analyzing --> Complete : an original\nhas 2+ scores
 Analyzing --> InsufficientData : no original\nhas 2+ scores
