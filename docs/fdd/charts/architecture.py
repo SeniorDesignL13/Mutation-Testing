@@ -43,8 +43,8 @@ def components():
     c.component(22.0, 5.6, 12.5, 5.5, "Ragas\nfaithfulness")
     c.component(35.2, 5.6, 12.5, 5.5, "Plain Python\ncallable")
     c.package(47.0, 2.0, 16.5, 16.5, "Judge backends")
-    c.component(55.25, 13.0, 14.5, 5.0, "OpenAI API\n(gpt-4o-mini)")
-    c.component(55.25, 5.6, 14.5, 5.0, "Ollama\n(local models)")
+    c.component(55.25, 13.0, 14.5, 5.0, "OpenAI API\n(optional)")
+    c.component(55.25, 5.6, 14.5, 5.0, "Ollama\n(all audits)")
 
     # Connections
     c.arrow([(11.5, 68.2), (11.5, 59.0)], "runs the audit", dx=1.2, dy=2.0, ha="left")
@@ -68,7 +68,7 @@ def deployment():
     c = Canvas(65, 57)
 
     # The developer's machine, where everything runs today.
-    c.node(1.5, 2.0, 33.0, 51.0, "Developer laptop (now)")
+    c.node(1.5, 2.0, 33.0, 51.0, "Laptop or Senior Design lab PC")
     c.folder(10.0, 44.0, 13, 5, "runs/ and\nresponse cache")
     c.component(27.0, 44.0, 14, 6, "mtlj CLI\n(uv venv)")
     c.node(3.5, 4.0, 28.5, 31.0, "Docker Compose")
@@ -85,7 +85,7 @@ def deployment():
     c.cloud(38.0, 29.5, 25.5, 25.5, "GitHub")
     c.component(50.75, 49.0, 21, 5, "Dependabot")
     c.component(50.75, 41.5, 21, 5, "Repository\n+ branch protection")
-    c.component(50.75, 34.0, 21, 5, "Actions CI (lint, tests,\nbuild, Postgres service)")
+    c.component(50.75, 34.0, 21, 5, "Actions CI (lint, tests,\nbuild; Compose Postgres)")
     c.arrow([(50.75, 46.5), (50.75, 44.0)])
     c.arrow([(50.75, 39.0), (50.75, 36.5)])
 
@@ -100,7 +100,7 @@ def deployment():
 
     # The hosted judge model, called straight from the CLI.
     c.cloud(38.0, 1.5, 25.5, 6.0, "")
-    c.text(50.75, 4.5, "OpenAI API (gpt-4o-mini)", weight="bold")
+    c.text(50.75, 4.5, "OpenAI API (optional)", weight="bold")
     c.arrow([(34.0, 44.0), (36.6, 44.0), (36.6, 4.5), (38.0, 4.5)])
     c.save(OUT + "deploy.png")
 

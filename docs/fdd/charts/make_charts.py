@@ -42,7 +42,7 @@ EPICS = [  # (name, done by end of SD1, winter break sprint, later in SD2), Jira
     ("Degrading Operators", 4, 3, 0),
     ("Preserving Operators", 5, 1, 0),
     ("Mutation Engine", 4, 0, 1),
-    ("Execution Engine", 8, 1, 0),
+    ("Execution Engine", 7, 2, 0),  # Ollama (MTLJ-92) moved to Sprint 5 to be rebuilt
     ("Analysis and Statistics", 9, 1, 0),
     ("Command Line Interface", 2, 1, 1),
     ("Dashboard", 1, 0, 7),
@@ -72,7 +72,7 @@ def epic_status():
 
 
 # --- Sprint velocity -------------------------------------------------------------------
-SPRINTS = [("Sprint 1", 41, 26), ("Sprint 2", 89, 52), ("Sprint 3", 83, 76), ("Sprint 4", 94, 57)]
+SPRINTS = [("Sprint 1", 41, 26), ("Sprint 2", 89, 52), ("Sprint 3", 83, 76), ("Sprint 4", 94, 52)]
 
 
 def velocity():
@@ -98,8 +98,8 @@ TIMELINE = [
     ("S1", date(2026, 9, 29), date(2026, 10, 13), "done", "Setup, corpus survey, interfaces, feasibility study"),
     ("S2", date(2026, 10, 13), date(2026, 10, 27), "done", "Models, loader, corpus freeze, adapters, first operators"),
     ("S3", date(2026, 10, 27), date(2026, 11, 10), "done", "DeepEval adapter, runner, cache, retries, all core statistics, CLI"),
-    ("S4", date(2026, 11, 10), date(2026, 12, 11), "done", "Ragas, pilots, negation, Ollama, resumption, rate limits, FDD"),
-    ("S5", date(2026, 12, 12), date(2027, 1, 11), "now", "Winter break: pilot fixes, first full audit, findings"),
+    ("S4", date(2026, 11, 10), date(2026, 12, 11), "done", "Ragas, pilots, negation, resumption, rate limits, FDD"),
+    ("S5", date(2026, 12, 12), date(2027, 1, 11), "now", "Winter break: pilot fixes, Ollama backend, first full audit, findings"),
     ("S6", date(2027, 1, 12), date(2027, 1, 26), "sd2", "Database, results API, Nuxt scaffold, presentation"),
     ("S7", date(2027, 1, 26), date(2027, 2, 9), "sd2", "Profile view, first review round"),
     ("S8", date(2027, 2, 9), date(2027, 2, 23), "sd2", "Comparison view, second review round, agreement"),
@@ -217,11 +217,13 @@ def tests_chart(counts):
     save(fig, "chart_tests.png")
 
 
-# --- Budget -----------------------------------------------------------------------------------
-BUDGET = [  # (item, spent in SD1, planned for SD2 at the upper estimate), US dollars
-    ("OpenAI API", 10, 150),
-    ("Hosting", 0, 120),
-    ("Local models (Ollama)", 0, 0),
+# --- Budget ---------------------------------------------------------------------------------
+# The only money spent is Ethan's $10 of OpenAI calls for the feasibility study. There is no
+# budget for Senior Design II: every audit runs on local models on the Senior Design lab PCs.
+BUDGET = [  # (item, spent in SD1, planned for SD2), US dollars
+    ("OpenAI API (feasibility study)", 10, 0),
+    ("Local models (Ollama, lab PCs)", 0, 0),
+    ("Hosting (GitHub Pages)", 0, 0),
     ("GitHub, Actions", 0, 0),
     ("Jira, Confluence", 0, 0),
     ("Figma, Discord", 0, 0),
@@ -234,14 +236,15 @@ def budget():
     spent = np.array([b[1] for b in BUDGET][::-1])
     planned = np.array([b[2] for b in BUDGET][::-1])
     y = np.arange(len(names))
-    ax.barh(y, spent, color=DONE, label="Spent in Senior Design I (estimate)")
-    ax.barh(y, planned, left=spent, color=TODO, label="Planned for Senior Design II (upper estimate)")
+    ax.barh(y, spent, color=DONE, label="Spent in Senior Design I")
+    ax.barh(y, planned, left=spent, color=TODO, label="Planned for Senior Design II")
     for i in range(len(names)):
-        total = spent[i] + planned[i]
-        ax.text(total + 3, i, f"${total}" if total else "$0 (free)", va="center", fontsize=10.5, color=MUTED)
+        # "\$" keeps Matplotlib from reading a pair of dollar signs as math.
+        label = f"\\${spent[i]} spent, \\${planned[i]} planned" if spent[i] else "$0 (free)"
+        ax.text(spent[i] + planned[i] + 0.3, i, label, va="center", fontsize=10.5, color=MUTED)
     ax.set_yticks(y, names)
     ax.set_xlabel("US dollars")
-    ax.set_xlim(0, 200)
+    ax.set_xlim(0, 20)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="lower right")
     save(fig, "chart_budget.png")
