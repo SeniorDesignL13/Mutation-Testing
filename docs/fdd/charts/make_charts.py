@@ -21,12 +21,15 @@ MUTED = "#5b6270"
 DONE = "#2e6b4f"
 ACTIVE = "#3d6fb6"
 TODO = "#c9ced8"
-plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11, "axes.edgecolor": "#8a94a6",
-                     "axes.labelcolor": INK, "xtick.color": INK, "ytick.color": INK})
+# Every chart is drawn at the size it is printed (6.5 in wide), so these sizes are the sizes on
+# the page. Arial and these colors match the diagrams (diagrams/_style.iuml, charts/uml.py).
+plt.rcParams.update({"font.family": "Arial", "font.size": 10.5, "axes.edgecolor": "#8a94a6",
+                     "axes.labelcolor": INK, "xtick.color": INK, "ytick.color": INK,
+                     "xtick.labelsize": 10.5, "ytick.labelsize": 10.5, "legend.fontsize": 10.5})
 
 
 def save(fig, name):
-    fig.savefig(OUT + name, dpi=220, bbox_inches="tight", facecolor="white")
+    fig.savefig(OUT + name, dpi=300, facecolor="white")
     plt.close(fig)
 
 
@@ -50,7 +53,7 @@ EPICS = [  # (name, done by end of SD1, winter break sprint, later in SD2), Jira
 
 
 def epic_status():
-    fig, ax = plt.subplots(figsize=(8.5, 5.6))
+    fig, ax = plt.subplots(figsize=(6.5, 4.6), layout="constrained")
     names = [e[0] for e in EPICS][::-1]
     d, a, t = (np.array([e[i] for e in EPICS][::-1]) for i in (1, 2, 3))
     y = np.arange(len(names))
@@ -58,12 +61,13 @@ def epic_status():
     ax.barh(y, a, left=d, color=ACTIVE, label="Winter break sprint (Sprint 5)")
     ax.barh(y, t, left=d + a, color=TODO, label="Later in Senior Design II")
     for i in range(len(names)):
-        ax.text(d[i] + a[i] + t[i] + 0.15, i, f"{d[i]}/{d[i] + a[i] + t[i]}", va="center", fontsize=10, color=MUTED)
+        ax.text(d[i] + a[i] + t[i] + 0.15, i, f"{d[i]}/{d[i] + a[i] + t[i]}", va="center", fontsize=10.5, color=MUTED)
     ax.set_yticks(y, names)
     ax.set_xlabel("Tasks")
     ax.set_xlim(0, 12.5)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(loc="lower right", frameon=False)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.4, -0.13), ncol=3, frameon=False,
+              handlelength=1.2, columnspacing=1.2)
     save(fig, "chart_epics.png")
 
 
@@ -72,15 +76,15 @@ SPRINTS = [("Sprint 1", 41, 26), ("Sprint 2", 89, 52), ("Sprint 3", 83, 76), ("S
 
 
 def velocity():
-    fig, ax = plt.subplots(figsize=(7, 3.8))
+    fig, ax = plt.subplots(figsize=(6.5, 3.3), layout="constrained")
     x = np.arange(len(SPRINTS))
     planned = [s[1] for s in SPRINTS]
     done = [s[2] for s in SPRINTS]
     ax.bar(x - 0.18, planned, 0.36, color=TODO, label="Committed")
     ax.bar(x + 0.18, done, 0.36, color=DONE, label="Completed")
     for i in x:
-        ax.text(i - 0.18, planned[i] + 1.5, str(planned[i]), ha="center", fontsize=10)
-        ax.text(i + 0.18, done[i] + 1.5, str(done[i]), ha="center", fontsize=10)
+        ax.text(i - 0.18, planned[i] + 1.5, str(planned[i]), ha="center", fontsize=10.5)
+        ax.text(i + 0.18, done[i] + 1.5, str(done[i]), ha="center", fontsize=10.5)
     ax.set_xticks(x, [s[0] for s in SPRINTS])
     ax.set_ylabel("Story points")
     ax.set_ylim(0, 100)
@@ -104,26 +108,33 @@ TIMELINE = [
     ("S11", date(2027, 3, 30), date(2027, 4, 13), "sd2", "Final analysis, extra dashboard views"),
     ("S12", date(2027, 4, 13), date(2027, 4, 24), "sd2", "Findings write-up, README, final documents"),
 ]
-COLORS = {"done": DONE, "now": "#d08a1e", "sd1": ACTIVE, "sd2": "#7a5ea8"}
+COLORS = {"done": DONE, "now": ACTIVE, "sd2": TODO}  # same meaning and colors as the epic chart
 
 
 def timeline():
-    fig, ax = plt.subplots(figsize=(10, 5.6))
-    for i, (name, start, end, kind, focus) in enumerate(TIMELINE[::-1]):
-        ax.barh(i, (end - start).days, left=mdates.date2num(start), color=COLORS[kind], height=0.62)
-        ax.text(mdates.date2num(end) + 2, i, focus, va="center", fontsize=9.5, color=INK)
-    ax.set_yticks(range(len(TIMELINE)), [t[0] for t in TIMELINE[::-1]])
+    import textwrap
+
+    fig, ax = plt.subplots(figsize=(6.5, 5.4), layout="constrained")
+    rows = TIMELINE[::-1]
+    for i, (name, start, end, kind, focus) in enumerate(rows):
+        ax.barh(i, (end - start).days, left=mdates.date2num(start), color=COLORS[kind], height=0.6)
+    labels = [f"{name}  " + "\n".join(textwrap.wrap(focus, 34)) for name, *_, focus in rows]
+    ax.set_yticks(range(len(rows)), labels, fontsize=10)
+    for tick in ax.get_yticklabels():
+        tick.set_linespacing(1.0)
     ax.xaxis_date()
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b\n%Y"))
     ax.xaxis.set_major_locator(mdates.MonthLocator())
-    ax.set_xlim(mdates.date2num(date(2026, 9, 20)), mdates.date2num(date(2027, 8, 15)))
-    ax.axvline(mdates.date2num(date(2026, 12, 1)), color="#b3304d", lw=1.2, ls="--")
-    ax.text(mdates.date2num(date(2026, 12, 1)) + 2, len(TIMELINE) - 0.4, "FDD due", color="#b3304d", fontsize=9.5)
+    ax.set_xlim(mdates.date2num(date(2026, 9, 22)), mdates.date2num(date(2027, 5, 1)))
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    due = mdates.date2num(date(2026, 12, 1))
+    ax.axvline(due, color="#b3304d", lw=1.2, ls="--")
+    ax.text(due + 3, len(rows) - 1, "FDD due", color="#b3304d", fontsize=10, va="center")
     ax.spines[["top", "right"]].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=COLORS[k]) for k in ("done", "now", "sd2")]
-    ax.legend(handles, ["Done", "Winter break sprint", "Planned, SD2"], frameon=False,
-              loc="upper right", fontsize=9.5)
-    plt.setp(ax.get_xticklabels(), fontsize=9.5)
+    ax.legend(handles, ["Done", "Winter break sprint (Sprint 5)", "Senior Design II"],
+              loc="lower left", bbox_to_anchor=(0.01, 0.0), frameon=True, framealpha=1,
+              edgecolor="none")
     save(fig, "chart_timeline.png")
 
 
@@ -152,7 +163,7 @@ def contrast(a, b):
 
 
 def palette():
-    fig, ax = plt.subplots(figsize=(9, 3.6))
+    fig, ax = plt.subplots(figsize=(6.5, 2.9), layout="constrained")
     ax.axis("off")
     ax.set_xlim(0, 4)
     ax.set_ylim(0, 2)
@@ -160,8 +171,9 @@ def palette():
         col, row = i % 4, 1 - i // 4
         ax.add_patch(plt.Rectangle((col + 0.05, row + 0.42), 0.9, 0.52, color=hx, ec="#c9ced8", lw=0.8))
         on_page = contrast(hx, "#f4f5f0")
-        ax.text(col + 0.05, row + 0.32, f"{name}  {hx}", fontsize=10, weight="bold", color=INK)
-        ax.text(col + 0.05, row + 0.17, f"vs page: {on_page:.1f}:1", fontsize=9.5, color=MUTED)
+        ax.text(col + 0.05, row + 0.30, name, fontsize=10.5, weight="bold", color=INK)
+        ax.text(col + 0.05, row + 0.13, f"{hx}  ·  {on_page:.1f}:1", fontsize=10,
+                color=MUTED)
     save(fig, "chart_palette.png")
     return [(n, hx, contrast(hx, "#ffffff"), contrast(hx, "#f4f5f0")) for n, hx, _ in PALETTE]
 
@@ -170,16 +182,16 @@ def palette():
 def dose_response():
     alpha, r = 0.05, 0.10
     d = np.linspace(0.01, 1, 300)
-    fig, ax = plt.subplots(figsize=(7, 3.9))
+    fig, ax = plt.subplots(figsize=(6.5, 3.4), layout="constrained")
     for onset, b, label, color in [(0.25, 3, "Responds early (onset 0.25)", DONE),
                                    (0.6, 3, "Responds late (onset 0.60)", ACTIVE)]:
         er = 1 / (1 + np.exp(-(math.log(r / (1 - r)) + b * np.log(d / onset))))
         ax.plot(d, alpha + (1 - alpha) * er, color=color, lw=2, label=label)
         ax.plot([onset], [alpha + (1 - alpha) * r], "o", color=color)
     ax.axhline(alpha, color="#b3304d", ls="--", lw=1)
-    ax.text(0.99, alpha + 0.02, "chance (α = 0.05)", ha="right", fontsize=9.5, color="#b3304d")
+    ax.text(0.99, alpha + 0.02, "chance (α = 0.05)", ha="right", fontsize=10, color="#b3304d")
     ax.axhline(alpha + (1 - alpha) * r, color=MUTED, ls=":", lw=1)
-    ax.text(0.01, alpha + (1 - alpha) * r + 0.02, "onset level (14.5%)", fontsize=9.5, color=MUTED)
+    ax.text(0.01, alpha + (1 - alpha) * r + 0.02, "onset level (14.5%)", fontsize=10, color=MUTED)
     ax.set_xlabel("Operator intensity")
     ax.set_ylabel("Hit rate")
     ax.set_ylim(0, 1)
@@ -194,12 +206,12 @@ def dose_response():
 
 
 def tests_chart(counts):
-    fig, ax = plt.subplots(figsize=(7, 3.6))
+    fig, ax = plt.subplots(figsize=(6.5, 3.2), layout="constrained")
     names = list(counts)[::-1]
     vals = [counts[n] for n in names]
     ax.barh(names, vals, color=DONE)
     for i, v in enumerate(vals):
-        ax.text(v + 4, i, str(v), va="center", fontsize=10)
+        ax.text(v + 4, i, str(v), va="center", fontsize=10.5)
     ax.set_xlabel("Passing tests (CI run on main, 2026-11-19)")
     ax.spines[["top", "right"]].set_visible(False)
     save(fig, "chart_tests.png")
@@ -217,7 +229,7 @@ BUDGET = [  # (item, spent in SD1, planned for SD2 at the upper estimate), US do
 
 
 def budget():
-    fig, ax = plt.subplots(figsize=(7, 3.4))
+    fig, ax = plt.subplots(figsize=(6.5, 3.0), layout="constrained")
     names = [b[0] for b in BUDGET][::-1]
     spent = np.array([b[1] for b in BUDGET][::-1])
     planned = np.array([b[2] for b in BUDGET][::-1])
@@ -226,12 +238,12 @@ def budget():
     ax.barh(y, planned, left=spent, color=TODO, label="Planned for Senior Design II (upper estimate)")
     for i in range(len(names)):
         total = spent[i] + planned[i]
-        ax.text(total + 3, i, f"${total}" if total else "$0 (free)", va="center", fontsize=10, color=MUTED)
+        ax.text(total + 3, i, f"${total}" if total else "$0 (free)", va="center", fontsize=10.5, color=MUTED)
     ax.set_yticks(y, names)
     ax.set_xlabel("US dollars")
     ax.set_xlim(0, 200)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(frameon=False, loc="lower right", fontsize=9.5)
+    ax.legend(frameon=False, loc="lower right")
     save(fig, "chart_budget.png")
 
 

@@ -1,6 +1,7 @@
 @startuml
 !include _style.iuml
 !pragma layout smetana
+skinparam defaultFontSize 15
 hide circle
 hide empty members
 entity corpus_version {

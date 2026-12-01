@@ -24,7 +24,9 @@ Markdown it understands.
 | Files | How |
 |---|---|
 | `diagrams/*.puml` → `diagrams/*.png` | `java -jar plantuml.jar -tpng diagrams/*.puml` (PlantUML 1.2024.7, no Graphviz needed) |
-| `diagrams/uc_overall.png` | `python charts/uc_overall.py diagrams/uc_overall.png` |
+| `diagrams/uc_overall.png`, `uc_audit.png`, `uc_review.png` | `python charts/use_cases.py` |
+| `diagrams/comp_arch.png`, `deploy.png` | `python charts/architecture.py` |
+| `diagrams/class_core.png` | `python charts/classes.py` |
 | `diagrams/chart_*.png` | `python charts/make_charts.py data/ci_test_counts_2026-11-19.json` |
 | `diagrams/mock_*.png` | Figma exports (MTLJ-100), copied from the preliminary design document |
 | `diagrams/jira_*.png` | **Placeholders.** Replace with Jira screenshots before submitting |
@@ -50,6 +52,16 @@ write. Search the .docx for "Team check" to find them all. In short:
 - [ ] Agree on the validation study bars (Section 12.2) and the project license (Section 19.2)
 - [ ] Everyone reads the whole document and fixes anything that's wrong (course AI policy)
 - [ ] Update the table of contents, then export to PDF
+
+## Figure size and style
+
+Every figure is drawn so its text prints at about 10 pt or larger: the Matplotlib figures are drawn
+at their printed size (6.5 in wide, 300 dpi), and the PlantUML diagrams set their font size and
+layout so they fit the page at that size. All of them use Arial and the colors in
+`diagrams/_style.iuml`. Insert the PNGs at full text width (or their own size, if smaller) and
+don't shrink them, or the text drops below 10 pt again. The hand-placed figures (use cases,
+architecture, deployment, interface classes) are drawn with `charts/uml.py`, because PlantUML's
+built-in layout puts them in one row too wide for the page.
 
 ## What changed from the preliminary design document
 

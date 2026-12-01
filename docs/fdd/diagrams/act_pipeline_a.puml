@@ -1,31 +1,31 @@
 @startuml
 !include _style.iuml
-skinparam defaultFontSize 14
+skinparam defaultFontSize 15
 start
 partition "1. Data preparation (once per corpus version)" {
-  :Load RAGTruth question-answering records;
-  :Keep GPT-4 answers with no human
-  hallucination label;
-  :Convert to the standard record format;
-  :Freeze as corpus v1 with a checksum;
+  :Load RAGTruth records and keep the GPT-4 answers
+  that have no human hallucination label;
+  :Convert to the standard record format and
+  freeze as corpus v1 with a checksum;
 }
-partition "2. Mutation" {
-  :Read battery, intensities and base seed;
-  repeat :Next record and operator intensity;
-    :Derive a seed from (base seed,
-    record, operator, intensity);
-    :Apply the operator;
-    if (Text changed?) then (yes)
-      if (Same dose as a lower intensity?) then (yes)
-        :Drop as a repeated dose;
-      else (no)
-        :Save mutant with full provenance;
-      endif
+partition "2. Mutation (each audit run)" {
+  :Leave out records that fail the dataset sanity checks;
+  :Read the battery, intensities and base seed;
+  repeat :Next record, operator and intensity;
+    :Apply the operator with a seed derived from
+    (base seed, record, operator, intensity);
+    if (No error, text changed, valid (degrading
+    edits only) and a new dose?) then (yes)
+      :Keep the mutant with
+      full provenance;
     else (no)
-      :Log the skip and its reason;
+      :Log a skip and its reason:
+      operator_error, no_change,
+      invalid or repeated_dose;
     endif
   repeat while (More work?) is (yes)
+  -> no;
 }
-:Hand originals and mutants to execution;
+:Hand originals, mutants and the skip log to execution;
 stop
 @enduml

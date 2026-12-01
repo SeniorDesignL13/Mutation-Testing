@@ -1,30 +1,36 @@
 @startuml
 !include _style.iuml
-skinparam defaultFontSize 14
+skinparam defaultFontSize 15
 start
 partition "3. Execution" {
-  :Check judge identity and plan
+  :Check the judge's identity and plan
   (originals + mutants) x N scorings;
   if (Over 1,000 scorings and no --yes?) then (yes)
-    :Ask the user to confirm;
+    :Ask to confirm (declined: exit 1);
+  else (no)
   endif
+  :Save the mutants and settings to the run directory;
   fork
     :Score originals N times;
   fork again
     :Score mutants N times;
   end fork
-  :Stream each score to evaluations.jsonl
-  (cache hit, fixture or live call,
-  retry on a transient error);
+  note right
+    Up to 4 calls in flight.
+    Each scoring: a stored score
+    (cache or fixture) or a live
+    call, retried on a transient
+    error.
+  end note
+  :Stream each scoring to evaluations.jsonl;
 }
 partition "4. Analysis" {
-  :Pool the variance of originals
-  into the noise floor;
-  :Pair each mutant with its original;
+  :Pool the originals' variance into the noise floor
+  and pair each mutant with its original;
   :Detection rate and spurious sensitivity
   with Wilson and bootstrap intervals;
-  :Benjamini-Hochberg across the run's tests;
-  :Fit dose-response curves;
+  :Benjamini-Hochberg correction across the run's tests
+  and dose-response curves;
   :Write results.json and print the summary;
 }
 stop

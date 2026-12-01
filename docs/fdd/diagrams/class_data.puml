@@ -1,6 +1,7 @@
 @startuml
 !include _style.iuml
 !pragma layout smetana
+skinparam defaultFontSize 15
 hide empty members
 class DatasetRecord {
   record_id: str
@@ -20,13 +21,14 @@ class Mutant {
   record_id: str
   operator_name: str
   operator_version: int
-  operator_family
+  operator_family: OperatorFamily
   intensity: float
+  parameters: Mapping[str, float]
   seed: int
-  expected_direction
-  original_text / mutated_text
+  expected_direction: ExpectedDirection
+  original_text, mutated_text: str
   changed: bool
-  details: dict
+  details: Mapping
   regenerate(record): Mutant
 }
 class GenerationResult {
@@ -34,28 +36,35 @@ class GenerationResult {
   mutants: list[Mutant]
   skipped: list[SkippedMutant]
   base_seed: int
-  battery: dict
+  battery: dict[str, list[float]]
 }
 class Evaluation {
   kind: original | mutant
   target_id, record_id: str
   sample_index: int
+  judge_name, model, version: str
   status: ok | error
   score, raw_score: float?
-  verdict_yes / borderline / no
-  n_claims: int?
-  latency_ms, cached, attempts
+  verdict_yes, verdict_borderline,
+  verdict_no, n_claims: int?
+  latency_ms: float
+  cached: bool
+  attempts: int
+  operator_name, intensity
+  error_type, error, error_kind
 }
 class RunSummary {
-  total, ok, errors: int
-  cache_hits, retries: int
+  judge_name, model, version: str
+  samples, total, ok, errors: int
+  cache_hits, cache_misses: int
+  retries, retried, gave_up: int
   elapsed_s: float
 }
-DatasetRecord "1" *-- "1..*" Passage
-DatasetRecord "1" <-- "0..*" Mutant : record_id
+RunSummary .d.> Evaluation : counts
+GenerationResult o-d- Mutant
 GenerationResult o-- DatasetRecord
-GenerationResult o-- Mutant
-Evaluation "0..*" --> "1" Mutant : target_id
-Evaluation "0..*" --> "1" DatasetRecord : record_id
-RunSummary ..> Evaluation : counts
+Evaluation "0..*" -l-> "0..1" Mutant : target_id
+Mutant "0..*" -d-> "1" DatasetRecord : record_id
+Evaluation "0..*" -d-> "1" DatasetRecord : record_id
+DatasetRecord "1" *-d- "1..*" Passage
 @enduml

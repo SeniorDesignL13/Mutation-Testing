@@ -1,27 +1,33 @@
 @startuml
 !include _style.iuml
-skinparam defaultFontSize 13
+skinparam defaultFontSize 15
 start
-:Run spaCy on answer and context;
-:Collect person, organization, place
-and date entities in the answer;
-:Keep entities the context supports;
-if (Any supported entity?) then (no)
-  :Return unchanged (logged as skip);
-  stop
-endif
-:Prefer entities that appear once in the answer;
-:Pick up to ceil(5 x intensity) claims, one per sentence;
-repeat :Next chosen entity;
-  :Find a replacement of the same type and format
-  (first from the context, then a short fixed list);
-  if (Replacement appears in the supporting sentence?) then (yes)
-    :Try the next candidate;
+:Parse the answer and the context
+passages with spaCy;
+:Collect person, organization, place and
+date entities in the answer that are proper
+nouns and that the context mentions;
+:Shuffle them with the seed, then put entities
+that appear once in the answer first;
+:Target: ceil(5 x intensity) substitutions;
+while (Below the target, with candidates left?) is (yes)
+  if (Next candidate's sentence
+  or entity already used?) then (yes)
   else (no)
-    :Substitute and record original, new text,
-    position, sentence and source;
+    :Find a replacement of the same type and
+    format, first from the context's entities,
+    then from a short fixed list. Reject any found
+    in a context sentence about the original;
+    if (Replacement found?) then (yes)
+      :Record the substitution: original,
+      replacement, position, sentence, source;
+    else (no)
+      :Count a skip
+      (no valid replacement);
+    endif
   endif
-repeat while (More chosen entities?) is (yes)
-:Return MutationResult with details["substitutions"];
+endwhile (no)
+:Apply the substitutions and return a MutationResult
+(changed if any were made, details["substitutions"]);
 stop
 @enduml
