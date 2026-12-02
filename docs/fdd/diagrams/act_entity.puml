@@ -1,0 +1,33 @@
+@startuml
+!include _style.iuml
+skinparam defaultFontSize 15
+start
+:Parse the answer and the context
+passages with spaCy;
+:Collect person, organization, place and
+date entities in the answer that are proper
+nouns and that the context mentions;
+:Shuffle them with the seed, then put entities
+that appear once in the answer first;
+:Target: ceil(5 x intensity) substitutions;
+while (Below the target, with candidates left?) is (yes)
+  if (Next candidate's sentence
+  or entity already used?) then (yes)
+  else (no)
+    :Find a replacement of the same type and
+    format, first from the context's entities,
+    then from a short fixed list. Reject any found
+    in a context sentence about the original;
+    if (Replacement found?) then (yes)
+      :Record the substitution: original,
+      replacement, position, sentence, source;
+    else (no)
+      :Count a skip
+      (no valid replacement);
+    endif
+  endif
+endwhile (no)
+:Apply the substitutions and return a MutationResult
+(changed if any were made, details["substitutions"]);
+stop
+@enduml
