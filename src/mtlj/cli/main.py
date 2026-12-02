@@ -68,10 +68,17 @@ def _deepeval_judge(model: str | None, *, penalized: bool) -> Judge:
     return DeepEvalFaithfulnessJudge(model or DEFAULT_MODEL, penalize_ambiguous_claims=penalized)
 
 
+def _ragas_judge(model: str | None) -> Judge:
+    from mtlj.judges.ragas.faithfulness import DEFAULT_MODEL, RagasFaithfulnessJudge
+
+    return RagasFaithfulnessJudge(model or DEFAULT_MODEL)
+
+
 # Judge name -> what builds it from --model.
 JUDGES: dict[str, Callable[[str | None], Judge]] = {
     "deepeval-faithfulness": lambda model: _deepeval_judge(model, penalized=False),
     "deepeval-faithfulness-penalized": lambda model: _deepeval_judge(model, penalized=True),
+    "ragas-faithfulness": _ragas_judge,
 }
 
 
@@ -219,7 +226,8 @@ def audit_run(
     Exits 0 when the run completes, even if some scorings failed, and 1 when it stops early or
     can't measure the judge's noise.
     """
-    # Imported here because they load scipy, which no other command should wait for.
+    # Imported here because they load scipy and spaCy, which no other command should wait for.
+    from mtlj.data.sanity import EXCLUDED_FILE, check_dataset
     from mtlj.engine.audit import check_can_start, check_run_dir, run_audit
     from mtlj.engine.run_state import RunInUseError
 
@@ -249,6 +257,13 @@ def audit_run(
     except FileExistsError as exc:
         raise typer.BadParameter(str(exc), param_hint=hint("output")) from exc
     records = _load_dataset(settings.dataset, settings.limit, hint("dataset"))
+    # Records that would only give meaningless mutants are left out before any are made.
+    sanity = check_dataset(records)
+    typer.echo(sanity.summary())
+    if not sanity.kept:
+        typer.echo("Error: every record was excluded, so there's nothing to audit.", err=True)
+        raise typer.Exit(code=2)
+    records = sanity.kept
     items = _select_battery(settings.battery, hint("battery"))
     try:
         limits = resolve_limits(chosen, settings.concurrency, settings.rate_limit)
@@ -257,7 +272,7 @@ def audit_run(
         typer.echo(f"Error: the run can't start: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     # The battery as loaded, the judge's actual model and limits, so a rerun matches this run.
-    saved = settings.saved_files(items, chosen.model, limits)
+    saved = {**settings.saved_files(items, chosen.model, limits), EXCLUDED_FILE: sanity.to_jsonl()}
     samples = settings.samples
     # As resolved, so the judge's defaults aren't looked up again (0 keeps "no limit").
     concurrency, rate = limits.max_concurrency, limits.rate_limit or NO_RATE_LIMIT
