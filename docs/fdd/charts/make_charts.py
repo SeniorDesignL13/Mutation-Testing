@@ -100,7 +100,7 @@ TIMELINE = [
     ("S3", date(2026, 10, 27), date(2026, 11, 10), "done", "DeepEval adapter, runner, cache, retries, all core statistics, CLI"),
     ("S4", date(2026, 11, 10), date(2026, 12, 11), "done", "Ragas, pilots, negation, resumption, rate limits, FDD"),
     ("S5", date(2026, 12, 12), date(2027, 1, 11), "now", "Winter break: pilot fixes, Ollama backend, first full audit, findings"),
-    ("S6", date(2027, 1, 12), date(2027, 1, 26), "sd2", "Database, results API, Nuxt scaffold, presentation"),
+    ("S6", date(2027, 1, 12), date(2027, 1, 26), "sd2", "Database, results API, dashboard layout, presentation"),
     ("S7", date(2027, 1, 26), date(2027, 2, 9), "sd2", "Profile view, first review round"),
     ("S8", date(2027, 2, 9), date(2027, 2, 23), "sd2", "Comparison view, second review round, agreement"),
     ("S9", date(2027, 2, 23), date(2027, 3, 9), "sd2", "Operator validation scores, fix or drop weak operators"),
