@@ -87,7 +87,9 @@ answer, and the command prints "Aborted." and exits 1 before any scoring.
 (default), `deepeval-faithfulness-penalized` or `ragas-faithfulness`, and `--model` its OpenAI model.
 [Judges](docs/judges.md) explains how the DeepEval and Ragas metrics differ. See
 `uv run mtlj audit run --help` for the rest.
-The command exits 1 if the run stops early.
+The command exits 1 if the run stops early. A stopped run doesn't have to start over:
+`uv run mtlj audit resume runs/example` scores only what it's missing, and ends with the results
+an uninterrupted run would have given (see [Resuming a run](docs/results.md#resuming-a-run)).
 
 ### From a config file
 
