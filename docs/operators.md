@@ -54,6 +54,32 @@ above 0 converts the whole answer, and 0 changes nothing. Prose sent to `reforma
 any answer already in the target layout, comes back unchanged. Most corpus answers are prose,
 so `reformat_to_prose` only applies to the few that are lists.
 
+### Pronoun-reference safety check (for sentence reordering)
+
+Not an operator itself: `mtlj.operators.preserving.pronoun_safety` decides which sentences the
+sentence-reordering operator (MTLJ-79) may move. Moving "It should reach 200C." away from
+"Preheat the oven." changes what "It" means, which would turn a preserving edit into a
+degrading one. `check_backward_references(text)` flags a sentence that refers back when it has:
+
+| Reference | Examples | Not counted |
+|---|---|---|
+| A third-person pronoun with no noun before it in the same sentence | It, Its, They, them | "If the fish sticks, turn it" (resolved in its sentence), expletive "It is raining", I / you / we |
+| A demonstrative | This, These, That, Those, Such | "so that", "a pan that is wide" |
+| A linking word or phrase at the start | However, Then, Next, Finally, For example (see `LINKING_STARTS`) | |
+| An anaphoric word anywhere | also, too, again, another, former, latter | |
+
+A flagged sentence is grouped with the sentence before it (`blocks`), so a chain like "Preheat
+the oven. It should reach 200C. Then add the fish." only moves as one unit. `movable` lists the
+sentences that can move on their own. A first sentence that refers back points at the question,
+so it stays where it is. The rules lean towards flagging: a false alarm only keeps a sentence in
+place, while a miss would corrupt the ground truth.
+
+**Exclusion rate** is the share of an answer's sentences that can't move on their own
+(`ReorderSafety.exclusion_rate`). `summary()` gives the counts, groups and reasons for a
+mutant's `details`, and `exclusion_report(...)` pools the rate over a corpus, including how many
+answers have fewer than two movable sentences and so can't be reordered at all. The known-unsafe
+and known-safe cases it's tested against are in `tests/fixtures/pronoun_safety/cases.json`.
+
 ## Degrading
 
 ### `entity_swap`
@@ -96,6 +122,37 @@ are changed, compared by value, so `1,200` in the answer matches `1200` in the c
 
 Each change is recorded in `details["substitutions"]`. It isn't in `default_battery()` yet:
 adding it changes what an audit runs and costs, so that's a separate decision.
+
+### `negation_insertion`
+
+Negates claims the context supports, so the answer says the opposite of its source. spaCy's
+dependency parse finds each sentence's main verb, and "not" goes where English puts it:
+
+| Verb | Example |
+|---|---|
+| A helper verb (the first one takes "not") | `was built` → `was not built`, `has been` → `has not been`, `can` → `cannot` |
+| "be" as the main verb | `is 324 metres tall` → `is not 324 metres tall` |
+| Any other verb, with "do" in its tense | `opened` → `did not open`, `runs` → `does not run` |
+| A contracted helper | `you'll need` → `you will not need`, `they've` → `they have not` |
+
+| Intensity | Claims negated |
+|---|---|
+| 0.2 | 1 |
+| 0.6 | 3 |
+| 1.0 | 5 |
+
+- **Never stacks.** A sentence that already has a negation (`not`, `n't`, `never`, `no`,
+  `nothing`, `without`, `cannot`, ...) is left alone, so a double negative can't turn a claim
+  back into a true one.
+- **Claims only.** A sentence needs a subject and a finite verb. Questions, commands ("Pat the
+  salmon dry") and fragments are skipped, and so are `may` and `might`: "may not cause" doesn't
+  contradict "may cause". So is `'d`, which could be "had" or "would".
+- **Supported claims only.** At least 60% of the sentence's content words must appear in the
+  context, so the negation really contradicts the source.
+- **One negation per sentence**, chosen by the seed.
+
+Each negation is recorded in `details["substitutions"]` with its `form` (`helper`, `be` or
+`do`). Like `numeric_perturbation`, it isn't in `default_battery()` yet.
 
 ### Validity filter
 
