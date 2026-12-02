@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from uml import Canvas  # noqa: E402
+from uml import Canvas
 
 OUT = "diagrams/"
 GAP = 7.5  # between the two columns of ovals, room for a dependency label
@@ -54,16 +54,20 @@ def connect(c, point, ovals):
 def overall():
     """Figure 3: every use case, with what works today and what is planned."""
     c = Canvas(90, 80)
-    left = [("Run an audit", False, 0),
-            ("Resume an\ninterrupted audit\n(Sprint 5)", True, 1),
-            ("Read rates with\nintervals", False, 2),
-            ("Wrap a judge\nin an adapter", False, 3),
-            ("View a judge profile\n(dashboard, SD2)", True, 4),
-            ("Compare two judges\nor versions (SD2)", True, 5),
-            ("Inspect a missed\nmutant (SD2)", True, 6)]
-    right = [("Gate a prompt change\non audit results\n(SD2 stretch goal)", True, 0),
-             ("Configure an audit\n(dataset, judge,\nbattery, N)", False, 1.3),
-             ("Review a sample\nof mutants (SD2)", True, 5.5)]
+    left = [
+        ("Run an audit", False, 0),
+        ("Resume an\ninterrupted audit\n(Sprint 5)", True, 1),
+        ("Read rates with\nintervals", False, 2),
+        ("Wrap a judge\nin an adapter", False, 3),
+        ("View a judge profile\n(dashboard, SD2)", True, 4),
+        ("Compare two judges\nor versions (SD2)", True, 5),
+        ("Inspect a missed\nmutant (SD2)", True, 6),
+    ]
+    right = [
+        ("Gate a prompt change\non audit results\n(SD2 stretch goal)", True, 0),
+        ("Configure an audit\n(dataset, judge,\nbattery, N)", False, 1.3),
+        ("Review a sample\nof mutants (SD2)", True, 5.5),
+    ]
     lw, lh = oval_size(c, [s for s, *_ in left])
     rw, rh = oval_size(c, [s for s, *_ in right])
     h = max(lh, rh)
@@ -73,22 +77,30 @@ def overall():
     lx = ex + 6.0 + lw / 2
     rx = lx + lw / 2 + GAP + rw / 2
     top = 6 * rows + 5.5
-    c.boundary(lx - lw / 2 - 1.5, 1.0, (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
-               top + h / 2 + 1.5 - 1.0, "MTLJ judge audit system")
-    L = column(c, lx, top, rows, left, lw, h)
-    R = column(c, rx, top, rows, right, rw, h)
+    c.boundary(
+        lx - lw / 2 - 1.5,
+        1.0,
+        (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
+        top + h / 2 + 1.5 - 1.0,
+        "MTLJ judge audit system",
+    )
+    left_cols = column(c, lx, top, rows, left, lw, h)
+    right_cols = column(c, rx, top, rows, right, rw, h)
 
     hands = c.actor(ex, top - 3 * rows, "ML / LLM\nengineer", side="left")
-    connect(c, hands["right"], L.values())
+    connect(c, hands["right"], left_cols.values())
     ax_ = rx + rw / 2 + 6.0
-    for label, oval in (("CI pipeline", R[right[0][0]]), ("Team\nannotator", R[right[2][0]])):
+    for label, oval in (
+        ("CI pipeline", right_cols[right[0][0]]),
+        ("Team\nannotator", right_cols[right[2][0]]),
+    ):
         a = c.actor(ax_, oval[1] - 0.9, label, side="below")
         c.line([a["left"], near_end(oval, a["left"])])
-    run = L["Run an audit"]
+    run = left_cols["Run an audit"]
     a = c.actor(lx, top + h / 2 + 7.5, "Judge backend (Ollama or OpenAI API)", side="right")
     c.line([a["bottom"], c.edge(run, a["bottom"])])
 
-    gate, config = R[right[0][0]], R[right[1][0]]
+    gate, config = right_cols[right[0][0]], right_cols[right[1][0]]
     c.depends(near_end(gate, run[:2]), near_end(run, gate[:2]), "«include»", side=-1)
     start = c.edge(run, (config[0] - config[2], config[1]))
     c.depends(start, near_end(config, start), "«include»", side=1)
@@ -98,17 +110,21 @@ def overall():
 def audit():
     """Figure 4: the parts of running an audit."""
     c = Canvas(90, 90)
-    left = [("Choose dataset\n(gold, corpus-v1, file)", False, 0),
-            ("Choose operator battery\nand intensities", False, 1),
-            ("Set samples, seed,\nconcurrency", False, 2),
-            ("Confirm a large run\n(over 1,000 scorings)", False, 3),
-            ("Print summary\n(audit show)", False, 4),
-            ("Score originals and\nmutants N times", False, 6)]
-    right = [("Validate settings\nbefore any call", False, 1),
-             ("Generate mutants\nwith provenance", False, 4.6),
-             ("Write run directory\nand results.json", False, 5.6),
-             ("Answer from response\ncache or fixtures\n(Sprint 5)", True, 6.6),
-             ("Retry transient\nfailures", False, 7.6)]
+    left = [
+        ("Choose dataset\n(gold, corpus-v1, file)", False, 0),
+        ("Choose operator battery\nand intensities", False, 1),
+        ("Set samples, seed,\nconcurrency", False, 2),
+        ("Confirm a large run\n(over 1,000 scorings)", False, 3),
+        ("Print summary\n(audit show)", False, 4),
+        ("Score originals and\nmutants N times", False, 6),
+    ]
+    right = [
+        ("Validate settings\nbefore any call", False, 1),
+        ("Generate mutants\nwith provenance", False, 4.6),
+        ("Write run directory\nand results.json", False, 5.6),
+        ("Answer from response\ncache or fixtures\n(Sprint 5)", True, 6.6),
+        ("Retry transient\nfailures", False, 7.6),
+    ]
     lw, lh = oval_size(c, [s for s, *_ in left])
     rw, rh = oval_size(c, [s for s, *_ in right])
     h = max(lh, rh)
@@ -119,25 +135,31 @@ def audit():
     rx = lx + lw / 2 + GAP + 1.5 + rw / 2
     top = 7.6 * rows + h / 2 + 9.0
     bottom = top - 7.6 * rows - h / 2 - 3.6  # room for the boundary's name
-    c.boundary(lx - lw / 2 - 1.5, bottom, (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
-               top + h / 2 + 1.5 - bottom, "Run an audit (detail)")
-    L = column(c, lx, top, rows, left, lw, h)
-    R = column(c, rx, top, rows, right, rw, h)
+    c.boundary(
+        lx - lw / 2 - 1.5,
+        bottom,
+        (rx + rw / 2 + 1.5) - (lx - lw / 2 - 1.5),
+        top + h / 2 + 1.5 - bottom,
+        "Run an audit (detail)",
+    )
+    left_cols = column(c, lx, top, rows, left, lw, h)
+    right_cols = column(c, rx, top, rows, right, rw, h)
 
     hands = c.actor(ex, top - 3 * rows, "ML / LLM\nengineer", side="left")
-    connect(c, hands["right"], L.values())
-    score = L[left[5][0]]
+    connect(c, hands["right"], left_cols.values())
+    score = left_cols[left[5][0]]
     a = c.actor(lx, bottom - 4.5, "Judge backend (Ollama or OpenAI API)", side="right")
     c.line([a["top"], c.edge(score, a["top"])])
 
-    validate = R[right[0][0]]
-    for (label, _, _), side in zip(left[:3], (1, 1, -1)):
-        o = L[label]
+    validate = right_cols[right[0][0]]
+    for (label, _, _), side in zip(left[:3], (1, 1, -1), strict=False):
+        o = left_cols[label]
         start = c.edge(o, (o[0] + 100, o[1]))  # each arrow leaves its oval's right end
         c.depends(start, c.edge(validate, start), "«include»", side=side, t=0.4)
-    for (label, _, _), kind, side in zip(right[1:], ("«include»", "«include»", "«extend»",
-                                                    "«extend»"), (1, 1, -1, -1)):
-        o = R[label]
+    for (label, _, _), kind, side in zip(
+        right[1:], ("«include»", "«include»", "«extend»", "«extend»"), (1, 1, -1, -1), strict=False
+    ):
+        o = right_cols[label]
         if kind == "«include»":
             start = c.edge(score, o[:2])
             c.depends(start, c.edge(o, start), kind, side=side)
@@ -150,12 +172,18 @@ def audit():
 def review():
     """Figure 5: the dashboard and the validation study (Senior Design II)."""
     c = Canvas(90, 90)
-    study = [("Draw a stratified\nsample (100+ edits)", True, 0),
-             ("Compute agreement\n(kappa or alpha)", True, 1),
-             ("Fix or drop weak\noperators", True, 2)]
+    study = [
+        ("Draw a stratified\nsample (100+ edits)", True, 0),
+        ("Compute agreement\n(kappa or alpha)", True, 1),
+        ("Fix or drop weak\noperators", True, 2),
+    ]
     label_oval = [("Label whether the\nexpected direction holds", True, 0)]
-    dash = [("Open a run's\njudge profile", True, 0), ("Compare two runs", True, 1),
-            ("View dose-response\ncurves", True, 2), ("Download results.json", True, 3)]
+    dash = [
+        ("Open a run's\njudge profile", True, 0),
+        ("Compare two runs", True, 1),
+        ("View dose-response\ncurves", True, 2),
+        ("Download results.json", True, 3),
+    ]
     explorer = [("Open the mutant\nexplorer", True, 1)]
     lw, lh = oval_size(c, [s for s, *_ in study + dash])
     rw, rh = oval_size(c, [s for s, *_ in label_oval + explorer])
@@ -169,11 +197,11 @@ def review():
 
     dash_top = 3 * rows + h / 2 + 4.0
     c.boundary(x0, 1.0, x1 - x0, dash_top + h / 2 + 1.5 - 1.0, "Dashboard (SD2)")
-    D = column(c, lx, dash_top, rows, dash, lw, h)
-    E = column(c, rx, dash_top, rows, explorer, rw, h)
+    dash_cols = column(c, lx, dash_top, rows, dash, lw, h)
+    explorer_cols = column(c, rx, dash_top, rows, explorer, rw, h)
     hands = c.actor(ex, dash_top - 1.5 * rows, "ML / LLM\nengineer", side="left")
-    connect(c, hands["right"], D.values())
-    profile, expl = D[dash[0][0]], E[explorer[0][0]]
+    connect(c, hands["right"], dash_cols.values())
+    profile, expl = dash_cols[dash[0][0]], explorer_cols[explorer[0][0]]
     start = c.edge(expl, profile[:2])
     c.depends(start, c.edge(profile, start), "«extend»", side=-1)
 
@@ -181,11 +209,11 @@ def review():
     study_top = study_bottom + 1.5 + 2 * rows + h + 3.5
     c.boundary(x0, study_bottom, x1 - x0, study_top - study_bottom, "Validation study (SD2)")
     first = study_top - 1.5 - h / 2
-    S = column(c, lx, first, rows, study, lw, h)
-    A = column(c, rx, first, rows, label_oval, rw, h)
+    study_cols = column(c, lx, first, rows, study, lw, h)
+    label_cols = column(c, rx, first, rows, label_oval, rw, h)
     hands = c.actor(ex, first - rows, "Product\nOwner", side="left")
-    connect(c, hands["right"], S.values())
-    lab = A[label_oval[0][0]]
+    connect(c, hands["right"], study_cols.values())
+    lab = label_cols[label_oval[0][0]]
     a = c.actor(rx + rw / 2 + 6.0, lab[1] - 0.9, "Team\nannotator", side="below")
     c.line([a["left"], near_end(lab, a["left"])])
     c.save(OUT + "uc_review.png")

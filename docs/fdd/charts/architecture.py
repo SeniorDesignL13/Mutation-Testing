@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from uml import Canvas  # noqa: E402
+from uml import Canvas
 
 OUT = "diagrams/"
 
@@ -29,7 +29,9 @@ def components():
     c.component(32.0, 56.0, 17, 6, "Operator registry\n(spaCy, NLTK)")
     c.component(11.5, 45.0, 18, 6, "Mutation generator\nand validity filter")
     c.component(32.0, 43.0, 17, 7.5, "Statistics and\nresults (NumPy,\nSciPy, statsmodels)")
-    c.component(11.5, 32.5, 18, 8, "Async judge runner\n(rate limit, retry,\ncache, fixtures,\nresume)")
+    c.component(
+        11.5, 32.5, 18, 8, "Async judge runner\n(rate limit, retry,\ncache, fixtures,\nresume)"
+    )
 
     # Stores
     c.database(49.0, 57.0, 11, 7, "PostgreSQL 16\n(SD2)", planned=True)
@@ -93,10 +95,15 @@ def deployment():
 
     # Where the dashboard is published in Senior Design II (option A in Section 17.2).
     c.node(38.0, 10.5, 24.3, 13.5, "GitHub Pages (SD2)", planned=True)
-    c.component(50.15, 15.4, 20.0, 6.5, "Static dashboard\n+ bundled results.json",
-                planned=True)
-    c.arrow([(50.75, 31.5), (50.75, 25.2)], "deploy on a\ntagged release", dx=-0.8, dy=-0.5,
-            ha="right", dashed=True)
+    c.component(50.15, 15.4, 20.0, 6.5, "Static dashboard\n+ bundled results.json", planned=True)
+    c.arrow(
+        [(50.75, 31.5), (50.75, 25.2)],
+        "deploy on a\ntagged release",
+        dx=-0.8,
+        dy=-0.5,
+        ha="right",
+        dashed=True,
+    )
 
     # The hosted judge model, called straight from the CLI.
     c.service(38.0, 1.5, 25.5, 6.0, "")
