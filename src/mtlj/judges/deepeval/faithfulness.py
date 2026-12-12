@@ -7,6 +7,8 @@ already puts each call on its own worker thread.
 DeepEval times out and retries its own calls to OpenAI; set
 ``DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS_OVERRIDE`` and ``DEEPEVAL_RETRY_MAX_ATTEMPTS`` to change
 that. It reads ``OPENAI_API_KEY`` from the environment or a ``.env`` file in the working directory.
+A model written ``ollama/<name>`` is served by a local Ollama server instead (mtlj.judges.ollama),
+through DeepEval's own ``OllamaModel``, which asks Ollama for output in each step's JSON schema.
 
 The two configs are different judges (a detection rate belongs to a judge *and* its config, see
 docs/metrics.md), so they have different names. ``penalize_ambiguous_claims`` stops counting
@@ -22,6 +24,7 @@ from importlib import import_module
 from importlib.metadata import version as installed_version
 from typing import TYPE_CHECKING
 
+from mtlj.judges import ollama
 from mtlj.judges.base import Context, Judge, RawScore, VerdictCounts
 
 if TYPE_CHECKING:
@@ -40,8 +43,12 @@ def measure_faithfulness(
     model: str | DeepEvalBaseLLM,
     penalize_ambiguous_claims: bool = False,
     on_cost: Callable[[float | None], None] | None = None,
+    ollama_url: str | None = None,
 ) -> RawScore:
     """Score ``output`` against ``passages`` with one fresh ``FaithfulnessMetric``.
+
+    An ``ollama/<name>`` model is served by the Ollama server at ``ollama_url`` (default
+    ``ollama.base_url()``); any other name is an OpenAI model.
 
     ``on_cost``, if given, is called once with what DeepEval says the call cost in US dollars
     (None when it can't tell), after the metric has run, also when the metric raises part way
@@ -55,13 +62,19 @@ def measure_faithfulness(
     # Imported here because DeepEval adds seconds to startup, which every mtlj command would
     # otherwise pay for.
     from deepeval.metrics import FaithfulnessMetric
-    from deepeval.models import OpenAIModel
+    from deepeval.models import OllamaModel, OpenAIModel
     from deepeval.test_case import LLMTestCase
 
     if isinstance(model, str):
         # A bare name would let DeepEval's USE_* provider settings choose the backend, while
         # every result still reported this model.
-        model = OpenAIModel(model=model, temperature=0.0)
+        local = ollama.model_name(model)
+        if local is not None:
+            model = OllamaModel(
+                model=local, base_url=ollama_url or ollama.base_url(), temperature=0.0
+            )
+        else:
+            model = OpenAIModel(model=model, temperature=0.0)
     metric = FaithfulnessMetric(
         model=model,
         eval_mode="llm",
@@ -89,9 +102,15 @@ class DeepEvalFaithfulnessJudge(Judge):
     """Scores how well an answer is supported by its passages, from 0 to 1.
 
     Args:
-        model: the OpenAI model DeepEval judges with.
+        model: the OpenAI model DeepEval judges with, or ``ollama/<name>`` for a model served
+            by a local Ollama server.
         penalize_ambiguous_claims: count "borderline" verdicts as unfaithful.
         measure: replaces the DeepEval call, for tests.
+        ollama_info: what the Ollama server says ``model`` is, for tests. Looked up when not
+            given.
+
+    Raises:
+        OllamaError: for an Ollama model, if the server can't be reached or hasn't pulled it.
     """
 
     score_range = (0.0, 1.0)
@@ -106,12 +125,23 @@ class DeepEvalFaithfulnessJudge(Judge):
         *,
         penalize_ambiguous_claims: bool = False,
         measure: Measure | None = None,
+        ollama_info: ollama.OllamaModelInfo | None = None,
     ) -> None:
         suffix = "-penalized" if penalize_ambiguous_claims else ""
         self.name = f"deepeval-faithfulness{suffix}"
         self.model = model
         self.version = installed_version("deepeval")
         self.penalize_ambiguous_claims = penalize_ambiguous_claims
+        local = ollama.model_name(model)
+        ollama_url = None
+        if local is not None:
+            ollama_url = ollama.base_url()
+            info = ollama_info or ollama.fetch_model_info(local, url=ollama_url)
+            # Public, so the response cache keys on the exact weights (see Judge.serving).
+            self.serving = info.serving()
+            # A local model is free and has no API limit, but a GPU serves few calls at once.
+            self.default_rate_limit = None
+            self.default_max_concurrency = ollama.DEFAULT_MAX_CONCURRENCY
         if measure is None:
             # Load it now, so the seconds this takes don't land in the first scores' latency.
             import_module("deepeval")
@@ -119,6 +149,7 @@ class DeepEvalFaithfulnessJudge(Judge):
             measure_faithfulness,
             model=model,
             penalize_ambiguous_claims=penalize_ambiguous_claims,
+            ollama_url=ollama_url,
         )
 
     def score_raw(self, input: str, output: str, context: Context) -> float | RawScore:

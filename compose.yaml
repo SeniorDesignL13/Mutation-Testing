@@ -86,14 +86,26 @@ services:
       - api
 
   # Only started with `--profile models`. Download a model once with:
-  #   docker compose exec ollama ollama pull llama3.2
+  #   docker compose exec ollama ollama pull qwen2.5:7b-instruct
+  # Judging with it: docs/ollama.md.
   ollama:
     image: ollama/ollama:0.40.18
     profiles: ["models"]
+    environment:
+      # Longer prompts are cut off silently, so a judge would see half its passages.
+      OLLAMA_CONTEXT_LENGTH: "8192"
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    # Uncomment to use an NVIDIA GPU (NVIDIA Container Toolkit, or Docker Desktop on WSL 2).
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 
 volumes:
   db_data:

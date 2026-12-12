@@ -22,6 +22,7 @@ from mtlj.engine.results import (
     RESULTS_FILE,
     SCHEMA_VERSION,
     DetectionResult,
+    JudgeInfo,
     Limits,
     SpuriousResult,
     build_results,
@@ -765,3 +766,17 @@ def test_results_do_not_depend_on_the_order_rows_were_stored_in(tmp_path: Path):
         files.append((tmp_path / name / RESULTS_FILE).read_bytes())
 
     assert files[0] == files[1] == files[2]
+
+
+def test_a_locally_served_judge_records_how_its_model_ran():
+    judge = CallableJudge(lambda *_: 1.0, name="stub", model="ollama/q", version="1")
+    judge.serving = {"backend": "ollama", "model": "q:latest", "quantization": "Q4_K_M"}
+    generation, rows = make_run()
+    rows = [row.model_copy(update={"model": "ollama/q"}) for row in rows]
+    results = build_results(generation, rows, judge=judge, dataset="test", samples=5)
+
+    assert results.run.judge.serving == judge.serving
+    assert "served by ollama, Q4_K_M" in format_summary(results)
+    # A hosted judge's file says so, and files written before serving was recorded still read.
+    assert build(*make_run()).run.judge.serving is None
+    assert JudgeInfo(name="j", model="m", version="1").serving is None

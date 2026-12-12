@@ -6,6 +6,10 @@ is async, so each call runs it in its own event loop, which is safe on the runne
 threads. The adapter reads ``OPENAI_API_KEY`` from the environment or a ``.env`` file in the
 working directory.
 
+A model written ``ollama/<name>`` is served by a local Ollama server instead (mtlj.judges.ollama).
+Ragas talks to it through Ollama's OpenAI-compatible ``/v1`` endpoint with the same OpenAI client,
+in Instructor's JSON mode as for OpenAI, so no API key is needed.
+
 This is the metric in ``ragas.metrics.collections`` (Ragas 0.4), not the legacy
 ``ragas.metrics.Faithfulness``, which wraps LangChain models. It makes two LLM calls: one splits
 the answer into statements, one gives every statement a verdict of 1 (it can be inferred from the
@@ -28,6 +32,7 @@ from functools import partial
 from importlib.metadata import version as installed_version
 from typing import TYPE_CHECKING, Any
 
+from mtlj.judges import ollama
 from mtlj.judges.base import Context, Judge, RawScore, VerdictCounts
 
 if TYPE_CHECKING:
@@ -144,8 +149,12 @@ def measure_faithfulness(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     llm: Any = None,
     on_usage: OnUsage | None = None,
+    ollama_url: str | None = None,
 ) -> RawScore:
     """Score ``output`` against ``passages`` with one fresh Ragas ``Faithfulness`` metric.
+
+    An ``ollama/<name>`` model is served by the Ollama server at ``ollama_url`` (default
+    ``ollama.base_url()``); any other name is an OpenAI model.
 
     ``llm`` replaces the OpenAI-backed Ragas LLM, for tests. ``on_usage``, if given, is called
     once per call with the estimated prompt and completion tokens it used (see ``_counting``),
@@ -166,10 +175,16 @@ def measure_faithfulness(
             from openai import AsyncOpenAI
             from ragas.llms import llm_factory
 
-            load_dotenv()
-            client = AsyncOpenAI()
+            local = ollama.model_name(model)
+            if local is not None:
+                # Ollama ignores the key, but the client won't start without one.
+                url = f"{ollama_url or ollama.base_url()}/v1"
+                client = AsyncOpenAI(base_url=url, api_key="ollama")
+            else:
+                load_dotenv()
+                client = AsyncOpenAI()
             judge_llm = llm_factory(
-                model, client=client, temperature=temperature, max_tokens=max_tokens
+                local or model, client=client, temperature=temperature, max_tokens=max_tokens
             )
         counter = _counting(judge_llm, on_usage) if on_usage is not None else None
         try:
@@ -194,10 +209,16 @@ class RagasFaithfulnessJudge(Judge):
     """Scores how well an answer is supported by its passages, from 0 to 1.
 
     Args:
-        model: the OpenAI model Ragas judges with.
+        model: the OpenAI model Ragas judges with, or ``ollama/<name>`` for a model served by a
+            local Ollama server.
         temperature: the sampling temperature of Ragas's LLM calls.
         max_tokens: the most tokens one Ragas LLM call may answer with.
         measure: replaces the Ragas call, for tests.
+        ollama_info: what the Ollama server says ``model`` is, for tests. Looked up when not
+            given.
+
+    Raises:
+        OllamaError: for an Ollama model, if the server can't be reached or hasn't pulled it.
     """
 
     name = "ragas-faithfulness"
@@ -211,21 +232,38 @@ class RagasFaithfulnessJudge(Judge):
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         measure: Measure | None = None,
+        ollama_info: ollama.OllamaModelInfo | None = None,
     ) -> None:
         self.model = model
         self.version = installed_version("ragas")
         self.temperature = temperature
         self.max_tokens = max_tokens
+        local = ollama.model_name(model)
+        ollama_url = None
+        if local is not None:
+            ollama_url = ollama.base_url()
+            info = ollama_info or ollama.fetch_model_info(local, url=ollama_url)
+            self.serving = info.serving()
+            self.default_max_concurrency = ollama.DEFAULT_MAX_CONCURRENCY
         if measure is None:
             # Load it now, so the seconds this takes don't land in the first scores' latency.
             _import_metric()
         self._measure = measure or partial(
-            measure_faithfulness, model=model, temperature=temperature, max_tokens=max_tokens
+            measure_faithfulness,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            ollama_url=ollama_url,
         )
 
     def cache_settings(self) -> dict[str, Any]:
-        """What besides name, model and version decides the score: the LLM's settings."""
-        return {"temperature": self.temperature, "max_tokens": self.max_tokens}
+        """What besides name, model and version decides the score: the LLM's settings, and for an
+        Ollama model the weights it's served with."""
+        settings: dict[str, Any] = {"temperature": self.temperature, "max_tokens": self.max_tokens}
+        if self.serving is not None:
+            # The exact weights, so another quantization of the model never reuses its scores.
+            settings["serving"] = dict(self.serving)
+        return settings
 
     def score_raw(self, input: str, output: str, context: Context) -> float | RawScore:
         """Measure ``output``, passing the context's passages to Ragas in order."""

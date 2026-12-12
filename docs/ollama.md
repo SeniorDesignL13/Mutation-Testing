@@ -1,0 +1,102 @@
+# Judging with a local model (Ollama)
+
+The faithfulness judges can send their LLM calls to a model served on your own GPU by
+[Ollama](https://ollama.com) instead of OpenAI. Local calls cost nothing, so a full-corpus audit can
+run overnight for free. Pick the model with an `ollama/` prefix:
+
+```bash
+uv run mtlj audit run --dataset corpus-v1 --judge deepeval-faithfulness \
+  --model ollama/qwen2.5:7b-instruct
+```
+
+The judge keeps its metric (DeepEval's or Ragas's prompts, verdicts and scoring); only the model
+answering them changes. `ollama/qwen2.5:7b-instruct` with DeepEval is therefore a different judge
+from `gpt-4o-mini` with DeepEval, with its own detection rates and its own run.
+
+## Set up
+
+1. **Start Ollama.** Either install it from https://ollama.com and it runs in the background, or
+   use the Docker stack's service:
+
+   ```bash
+   docker compose --profile models up -d ollama
+   ```
+
+   For the Docker service to use an NVIDIA GPU, uncomment the `deploy:` block under `ollama` in
+   `compose.yaml` (needs the NVIDIA Container Toolkit, or Docker Desktop with WSL 2 on Windows).
+   Without it, Ollama runs on the CPU: fine for trying it, far too slow for an audit.
+
+2. **Pull a model** (once; it stays in the `ollama_data` volume or `~/.ollama`):
+
+   ```bash
+   ollama pull qwen2.5:7b-instruct                                # native install
+   docker compose exec ollama ollama pull qwen2.5:7b-instruct     # Docker
+   ```
+
+3. **Give it a large enough context.** A faithfulness call holds the passages, the answer and
+   the metric's instructions, which can pass 4,000 tokens. Ollama cuts off a longer prompt
+   *silently* at its context length, and the judge would then score an answer against half its
+   passages. The Docker service sets `OLLAMA_CONTEXT_LENGTH=8192`. For a native install, set the
+   same environment variable before starting Ollama (on Windows: Settings > System > About >
+   Advanced system settings > Environment Variables, then restart Ollama from the tray).
+
+4. **Point mtlj at it**, if it isn't at `http://localhost:11434`: set `OLLAMA_BASE_URL`, e.g.
+   `http://ollama:11434` for code running inside the Docker stack, or another machine's address
+   to use its GPU.
+
+No API key is needed.
+
+## What a run records
+
+When the judge is built, mtlj asks the server which weights the name points to. A model that
+isn't pulled, or a server that isn't running, stops the command there, before anything is
+generated or scored, with the command that fixes it.
+
+`results.json` records them under `run.judge.serving`, and `mtlj audit show` prints them:
+
+```json
+"serving": {
+  "backend": "ollama",
+  "model": "qwen2.5:7b-instruct",
+  "digest": "sha256:<the 64 hex digits Ollama lists>",
+  "quantization": "Q4_K_M",
+  "parameter_size": "7.6B"
+}
+```
+
+The response cache and `audit resume` key on the digest and quantization too. So pulling another
+quantization under the same name never reuses the old one's scores, and a run can't be resumed
+with different weights than it started with. The server's address isn't part of the key, so the
+same weights on a teammate's machine share a cache.
+
+## Limits
+
+A local judge defaults to **one call at a time** and **no rate limit**: a second request in
+flight can run a consumer GPU out of memory, and there's no API to stay under. If the server is
+set to serve several requests at once (`OLLAMA_NUM_PARALLEL`) and the GPU has room, raise it with
+`--concurrency` or `concurrency` in the audit file.
+
+Speed is roughly what the GPU does for one request at a time. DeepEval makes about 3 calls per
+scoring and Ragas 2, so a full corpus-v1 audit is tens of thousands of calls: time a `--limit 20`
+run first and scale up.
+
+## Models
+
+Both judges ask Ollama for JSON in a fixed shape (DeepEval through Ollama's `format` schema,
+Ragas through its OpenAI-compatible endpoint in JSON mode), so a model must follow
+instructions and produce valid JSON reliably. Small models (under about 3B parameters) often
+don't, and those scorings end as errors in `evaluations.jsonl`.
+
+| Model | Size (Q4_K_M) | GPU memory | Status |
+|---|---|---|---|
+| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; to be verified on team hardware |
+| `llama3.1:8b` | 4.9 GB | 8 GB | Should work; not yet verified |
+| `qwen2.5:14b-instruct` | 9.0 GB | 12–16 GB | Stronger; not yet verified |
+
+Any other model Ollama serves can be named the same way. When a model has been run end to end on
+team hardware, move it to "verified" here with the GPU, the run's error rate and its speed.
+
+## Tests
+
+Tests never call Ollama. `tests/judges/test_ollama.py` runs both judges against a fake server, and
+the judges' replay tests cover the metrics themselves (see [Record and replay](fixtures.md)).

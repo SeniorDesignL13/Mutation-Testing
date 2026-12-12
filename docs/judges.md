@@ -1,7 +1,9 @@
 # Judges
 
 `mtlj audit run --judge <name>` audits one of these. `--model` sets the OpenAI model, default
-`gpt-4o-mini`. All three need `OPENAI_API_KEY` (see [How to develop](DEVELOPER.md)).
+`gpt-4o-mini`. All three need `OPENAI_API_KEY` (see [How to develop](DEVELOPER.md)), unless
+`--model ollama/<name>` serves the model on your own GPU instead (see
+[Judging with a local model](ollama.md)).
 
 | Name | Metric | Notes |
 |---|---|---|
@@ -10,7 +12,8 @@
 | `ragas-faithfulness` | Ragas `Faithfulness` (`ragas.metrics.collections`) | no "borderline" verdict |
 
 A detection rate belongs to a judge *and* its config, so each name is audited and reported
-separately. Each result records the judge's name, model and library version.
+separately. Each result records the judge's name, model and library version, and for an Ollama
+model the exact weights it was served with.
 
 ## Ragas faithfulness versus DeepEval's
 

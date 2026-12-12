@@ -186,6 +186,11 @@ class Judge(ABC):
     # it to the runner: no rate limit, and its default concurrency.
     default_rate_limit: float | None = None  # judge calls a minute
     default_max_concurrency: int | None = None  # calls in flight at once
+    # How the judge's model is served, when the judge runs it itself rather than calling a hosted
+    # API: backend, model, digest, quantization, parameter size (mtlj.judges.ollama). Runs record
+    # it in results.json. A judge that sets it on itself also keys its cache on it, so another
+    # quantization of the same model never reuses its scores.
+    serving: Mapping[str, str | None] | None = None
 
     @abstractmethod
     def score_raw(self, input: str, output: str, context: Context) -> float | RawScore:
