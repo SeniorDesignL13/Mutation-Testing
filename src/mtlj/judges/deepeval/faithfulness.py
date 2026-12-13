@@ -55,6 +55,10 @@ def measure_faithfulness(
     or the result is then rejected, since the LLM calls already made were billed. The fixture
     recorder uses it to enforce a spending cap, and stops when a cost comes back None.
 
+    DeepEval sometimes returns more verdicts than it extracted claims, mostly on long answers.
+    The score is still the share of faithful verdicts, so it is kept, but the verdict counts
+    and n_claims are reported as None.
+
     Raises:
         ValueError: if the answer has claims but no verdict came back. DeepEval scores that
             1.0, though nothing was judged.
@@ -95,6 +99,10 @@ def measure_faithfulness(
     n_claims = len(metric.claims)
     if n_claims and not any(counts):
         raise ValueError(f"DeepEval returned no verdicts for {n_claims} claims")
+    if sum(counts) > n_claims:
+        # DeepEval scores over the verdicts it got back, so the score stands, but counts above
+        # the claims would be invented. Report neither, as the Ragas adapter does.
+        return RawScore(score)
     return RawScore(score, verdict_counts=counts, n_claims=n_claims)
 
 
