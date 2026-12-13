@@ -6,6 +6,9 @@ Try it with ``uv run mtlj --help`` (or ``docker compose exec api mtlj --help``).
 from __future__ import annotations
 
 import contextlib
+import importlib
+import os
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -113,18 +116,64 @@ def _select_battery(battery: str, param_hint: str = "--battery") -> list[Battery
         raise typer.BadParameter(str(exc), param_hint=param_hint) from exc
 
 
-def _select_judge(name: str, model: str | None, param_hint: str = "--judge") -> Judge:
-    if name not in JUDGES:
+def _judge_factory(spec: str, param_hint: str) -> Callable[[str | None], Judge]:
+    """The function ``module:function`` names, for auditing your own judge (docs/adapters.md).
+
+    The module is imported from the current directory, as ``python -m`` would, or from an
+    installed package.
+    """
+    module_name, _, attribute = spec.partition(":")
+    if not module_name.strip() or not attribute.strip():
         raise typer.BadParameter(
-            f"unknown judge {name!r}; choose from {sorted(JUDGES)}", param_hint=param_hint
+            f"{spec!r} isn't a judge; write it as module:function", param_hint=param_hint
         )
+    if "" not in sys.path and os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as exc:  # An adapter's own import can fail any way at all.
+        raise typer.BadParameter(
+            f"can't import {module_name!r} for judge {spec!r}: {exc}", param_hint=param_hint
+        ) from exc
+    factory = getattr(module, attribute, None)
+    if factory is None:
+        raise typer.BadParameter(f"{module_name!r} has no {attribute!r}", param_hint=param_hint)
+    if not callable(factory):
+        raise typer.BadParameter(f"{spec!r} isn't callable", param_hint=param_hint)
+    return cast("Callable[[str | None], Judge]", factory)
+
+
+def _select_judge(name: str, model: str | None, param_hint: str = "--judge") -> Judge:
+    """The judge ``name`` names, a built-in one or ``module:function``, built with ``model``."""
     from mtlj.judges.ollama import OllamaError
 
+    if ":" in name:
+        factory = _judge_factory(name, param_hint)
+    elif name in JUDGES:
+        factory = JUDGES[name]
+    else:
+        raise typer.BadParameter(
+            f"unknown judge {name!r}; choose from {sorted(JUDGES)}, or give your own as "
+            "module:function (docs/adapters.md)",
+            param_hint=param_hint,
+        )
     try:
-        return JUDGES[name](model)
+        judge = factory(model)
     except OllamaError as exc:
         hint = "--model" if param_hint == "--judge" else param_hint
         raise typer.BadParameter(str(exc), param_hint=hint) from exc
+    except Exception as exc:
+        if name in JUDGES:
+            raise
+        # Your own judge's constructor: say which one failed rather than crash.
+        raise typer.BadParameter(
+            f"judge {name!r} couldn't be built: {exc}", param_hint=param_hint
+        ) from exc
+    if not isinstance(judge, Judge):
+        raise typer.BadParameter(
+            f"{name!r} returned {judge!r}, not a mtlj.judges.base.Judge", param_hint=param_hint
+        )
+    return judge
 
 
 def _settings(
