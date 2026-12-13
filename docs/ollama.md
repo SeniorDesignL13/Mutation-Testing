@@ -89,12 +89,71 @@ don't, and those scorings end as errors in `evaluations.jsonl`.
 
 | Model | Size (Q4_K_M) | GPU memory | Status |
 |---|---|---|---|
-| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; to be verified on team hardware |
+| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; to be verified on team hardware ([how](#verifying-a-model-on-a-gpu)) |
 | `llama3.1:8b` | 4.9 GB | 8 GB | Should work; not yet verified |
 | `qwen2.5:14b-instruct` | 9.0 GB | 12–16 GB | Stronger; not yet verified |
 
 Any other model Ollama serves can be named the same way. When a model has been run end to end on
 team hardware, move it to "verified" here with the GPU, the run's error rate and its speed.
+
+## Verifying a model on a GPU
+
+This is the end-to-end check MTLJ-92 asks for. Do it once per model and GPU before trusting a
+model for real audits. It needs an NVIDIA GPU with 8 GB or more, and about 6 GB of disk for the
+model.
+
+1. **Get the code.** In your clone:
+
+   ```bash
+   git fetch origin
+   git switch mtlj-74-readme-quickstart   # has the Ollama work and the new README
+   uv sync
+   ```
+
+   Once #99 and #100 are merged, use `main` instead.
+
+2. **Check the GPU.** `nvidia-smi` should list your card and its memory.
+
+3. **Start Ollama**, natively (simplest on Windows) or in Docker:
+   - **Native:** install it from https://ollama.com. Set the user environment variable
+     `OLLAMA_CONTEXT_LENGTH` to `8192` (see step 3 of [Set up](#set-up)), then quit Ollama from
+     the tray and start it again so it picks the variable up.
+   - **Docker:** uncomment the `deploy:` block under `ollama` in `compose.yaml` (don't commit
+     that), then `docker compose --profile models up -d ollama`. Prefix the `ollama` commands
+     below with `docker compose exec`.
+
+4. **Pull the model and check it runs on the GPU:**
+
+   ```bash
+   ollama pull qwen2.5:7b-instruct
+   ollama run qwen2.5:7b-instruct "Reply with OK."
+   ollama ps
+   ```
+
+   `ollama ps` should say `100% GPU` in the PROCESSOR column. If it says CPU, or a CPU/GPU
+   split, the model doesn't fit or the GPU isn't being used: stop here and report that.
+
+5. **Audit 3 gold records with each judge.** Each takes roughly 10-30 minutes; note how long:
+
+   ```bash
+   uv run mtlj audit run --dataset gold --limit 3 --judge deepeval-faithfulness --model ollama/qwen2.5:7b-instruct --output runs/ollama-deepeval
+   uv run mtlj audit run --dataset gold --limit 3 --judge ragas-faithfulness --model ollama/qwen2.5:7b-instruct --output runs/ollama-ragas
+   ```
+
+   No API key is needed. The first line printed should say `1 at a time, no rate limit`.
+
+6. **Check each run.** It passes when:
+   - the printed `Judge:` line says `served by ollama, Q4_K_M, 7.6B` (or the quantization and
+     size `ollama list` shows);
+   - `Scorings:` shows 0 failed, or only a few. If more than a few failed, the `error_type` and
+     `error` fields of the failed rows in `runs/ollama-*/evaluations.jsonl` say why;
+   - `runs/ollama-*/results.json` has a `"serving"` block under `run.judge` with a `digest`;
+   - `Status: complete`.
+
+7. **Report** in a comment on the PR (#99, or #100 if #99 is merged): the GPU and its memory,
+   Windows or Linux, native or Docker, how long each run took, each run's `Judge:` and
+   `Scorings:` lines, and anything that went wrong. Then move `qwen2.5:7b-instruct` to
+   "verified" in the [Models](#models) table with those numbers.
 
 ## Tests
 
