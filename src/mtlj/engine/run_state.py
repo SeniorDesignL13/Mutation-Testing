@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 
 AUDIT_STATE_FILE = "audit.json"
 LOCK_FILE = ".lock"
+# How long lock_run tries before calling a run in use. Not a wait for a running run (that can take
+# hours): on Windows, the lock file of a process that was just killed can refuse to open for a
+# moment (a sharing conflict, or the name pending deletion), and with no wait at all a free
+# directory would be refused as in use.
+LOCK_WAIT_S = 0.25
 # Failed rows a resume scored again, moved here from evaluations.jsonl so no paid call is lost.
 SUPERSEDED_FILE = "evaluations.superseded.jsonl"
 # audit.json's format. read_audit_state refuses every other one.
@@ -223,11 +228,12 @@ def lock_run(run_dir: Path) -> Iterator[None]:
     """Hold ``run_dir``'s lock for the block, so no other process scores into it meanwhile.
 
     Raises:
-        RunInUseError: if another process holds it. It doesn't wait: a run can take hours.
+        RunInUseError: if another process holds it. It tries for ``LOCK_WAIT_S`` only, not
+            until the other process finishes, since a run can take hours.
     """
     run_dir.mkdir(parents=True, exist_ok=True)
     # thread_local=False: the lock belongs to the run, whichever thread releases it.
-    lock = FileLock(run_dir / LOCK_FILE, timeout=0, thread_local=False)
+    lock = FileLock(run_dir / LOCK_FILE, timeout=LOCK_WAIT_S, thread_local=False)
     try:
         lock.acquire()
     except Timeout:
