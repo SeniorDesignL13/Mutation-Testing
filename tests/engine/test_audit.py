@@ -101,14 +101,14 @@ def test_run_leaves_every_file_and_real_results(generation, tmp_path: Path):
 
     results = run_audit(generation, judge, run_dir, dataset="test", samples=5)
 
-    names = {path.name for path in run_dir.iterdir()}
+    # The lock file stays on Linux and macOS; Windows deletes it when the lock is released.
+    names = {path.name for path in run_dir.iterdir()} - {".lock"}
     assert names == {
         "originals.jsonl",
         "mutants.jsonl",
         "skipped.jsonl",
         "run.json",
         "audit.json",
-        ".lock",
         EVALUATIONS_FILE,
         RESULTS_FILE,
     }

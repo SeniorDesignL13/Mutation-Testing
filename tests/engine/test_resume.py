@@ -556,7 +556,8 @@ def test_a_new_run_cannot_take_a_directory_in_use(generation, tmp_path: Path):
     run_dir = tmp_path / "run"
     with lock_run(run_dir), pytest.raises(RunInUseError):
         run_audit(generation, stub(), run_dir, dataset="test", samples=2)
-    assert [p.name for p in run_dir.iterdir()] == [LOCK_FILE]
+    # Nothing was written. The lock file itself stays except on Windows, which deletes it.
+    assert {p.name for p in run_dir.iterdir()} <= {LOCK_FILE}
 
 
 def test_a_directory_holding_only_a_lock_file_counts_as_empty(tmp_path: Path):
