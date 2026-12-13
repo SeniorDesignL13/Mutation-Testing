@@ -1,0 +1,28 @@
+@startuml
+!include _style.iuml
+!pragma layout smetana
+skinparam defaultFontSize 15
+hide empty description
+state e1 <<end>>
+state e2 <<end>>
+state e3 <<end>>
+state e4 <<end>>
+state e5 <<end>>
+state e6 <<end>>
+[*] --> Validating : mtlj audit run
+Validating --> e1 : bad setting or\nno usable records\n(exit 2)
+Validating --> Generating : settings valid
+Generating --> e2 : run can't start\n(exit 2)
+Generating --> Confirming : over 1,000\nscorings and\nno --yes
+Generating --> Scoring : otherwise
+Confirming --> e3 : declined\n(exit 1)
+Confirming --> Scoring : confirmed
+Scoring --> Analyzing : all scorings\ndone
+Scoring --> Aborted : 20 failures in a\nrow, Ctrl+C,\nSIGTERM or SIGHUP
+Aborted -[dashed]-> Scoring : mtlj audit resume\n(Sprint 5)
+Aborted --> e4 : status aborted\n(exit 1)
+Analyzing --> Complete : an original\nhas 2+ scores
+Analyzing --> InsufficientData : no original\nhas 2+ scores
+Complete --> e5 : status complete\n(exit 0)
+InsufficientData --> e6 : status\ninsufficient_data\n(exit 1)
+@enduml

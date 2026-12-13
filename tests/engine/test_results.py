@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from mtlj.engine.results import (
     RESULTS_FILE,
     SCHEMA_VERSION,
     DetectionResult,
+    Limits,
     SpuriousResult,
     build_results,
     format_summary,
@@ -381,6 +383,33 @@ def test_results_survive_a_round_trip(tmp_path: Path):
     assert read_results(tmp_path) == results
 
 
+LIMITS = Limits(max_concurrency=4, rate_limit=120.0)
+
+
+def test_limits_survive_a_round_trip_and_are_shown(tmp_path: Path):
+    results = build(*make_run(), limits=LIMITS)
+
+    write_results(results, tmp_path)
+
+    assert read_results(tmp_path).run.limits == LIMITS
+    assert "Limits: 4 at a time, at most 120 calls a minute\n" in format_summary(results)
+    unlimited = LIMITS.model_copy(update={"rate_limit": None})
+    summary = format_summary(build(*make_run(), limits=unlimited))
+    assert "Limits: 4 at a time, no rate limit\n" in summary
+
+
+def test_results_from_before_limits_were_recorded_still_read(tmp_path: Path):
+    path = write_results(build(*make_run(), limits=LIMITS), tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["run"]["limits"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    results = read_results(path)
+
+    assert results.run.limits is None
+    assert "Limits:" not in format_summary(results)
+
+
 def test_no_partial_file_is_left_behind(tmp_path: Path):
     write_results(build(*make_run()), tmp_path)
 
@@ -711,3 +740,28 @@ def test_repeated_doses_are_counted_at_their_intensity_and_shown():
     assert "1 repeated doses left out" in next(
         line for line in summary.splitlines() if line.startswith("    intensity 1:")
     )
+
+
+def test_results_do_not_depend_on_the_order_rows_were_stored_in(tmp_path: Path):
+    # Concurrent calls finish in any order, and a resumed run stores its rows after the first
+    # run's. A plain float sum of these scores depends on order ((0.1 + 0.2) + 0.3 is not
+    # 0.1 + (0.2 + 0.3)), so the file must come out byte for byte the same whatever the order.
+    generation, rows = make_run()
+    noisy = [0.1, 0.2, 0.3, 0.7, 0.6]
+    rows = [
+        e.model_copy(update={"score": noisy[e.sample_index], "raw_score": noisy[e.sample_index]})
+        if e.kind == "original"
+        else e
+        for e in rows
+    ]
+    files = []
+    for name, ordered in (
+        ("forward", rows),
+        ("reversed", rows[::-1]),
+        ("shuffled", random.Random(3).sample(rows, len(rows))),
+    ):
+        (tmp_path / name).mkdir()
+        write_results(build(generation, ordered), tmp_path / name)
+        files.append((tmp_path / name / RESULTS_FILE).read_bytes())
+
+    assert files[0] == files[1] == files[2]

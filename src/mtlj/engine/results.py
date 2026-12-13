@@ -3,7 +3,9 @@
 ``build_results`` turns a run's mutants and evaluations into ``AuditResults``, and
 ``write_results`` stores them as ``results.json`` in the run's directory, next to the raw
 ``evaluations.jsonl``. docs/results.md documents the format. It holds no timestamps, so the
-same run always gives a byte-identical file.
+same run always gives a byte-identical file. Evaluations are put in one order before anything is
+added up, so neither the order calls finished in nor a run being stopped and resumed (see
+``mtlj.engine.audit.resume_audit``) can change a figure.
 
 Each operator gets the headline metric of its family (docs/metrics.md): detection rate for
 degrading operators, spurious sensitivity for preserving ones. Each is reported pooled across
@@ -35,7 +37,14 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from mtlj.engine.generator import NO_CHANGE, OPERATOR_ERROR, REPEATED_DOSE, GenerationResult
-from mtlj.engine.runner import OK, ORIGINAL, Evaluation
+from mtlj.engine.runner import (
+    OK,
+    ORIGINAL,
+    Evaluation,
+    RunLimits,
+    describe_limits,
+    scoring_key,
+)
 from mtlj.judges.base import Judge
 from mtlj.operators.base import OperatorFamily
 from mtlj.stats.bootstrap import BootstrapInterval
@@ -100,6 +109,14 @@ class Scorings(_Model):
     errors_by_type: dict[str, int]
 
 
+class Limits(_Model):
+    """How hard the run drove its judge. How long calls waited isn't kept: it's timing, and
+    the same run must give the same file."""
+
+    max_concurrency: int
+    rate_limit: float | None  # judge calls a minute; None for no limit
+
+
 class RunInfo(_Model):
     """How a run was made and how it ended. ``reason`` says why when it isn't complete."""
 
@@ -115,6 +132,8 @@ class RunInfo(_Model):
     status: Status
     reason: str | None
     scorings: Scorings
+    # None in results written before runs recorded their limits.
+    limits: Limits | None = None
 
 
 class Noise(_Model):
@@ -502,6 +521,7 @@ def build_results(
     samples: int,
     alpha: float = DEFAULT_ALPHA,
     aborted: str | None = None,
+    limits: Limits | None = None,
 ) -> AuditResults:
     """The results of one judge's run.
 
@@ -513,12 +533,16 @@ def build_results(
         samples: how many times each text was meant to be scored.
         alpha: the false-detection rate. docs/metrics.md fixes it at 0.05.
         aborted: why the run stopped early, if it did.
+        limits: the concurrency and rate limit the run used.
 
     Raises:
         ValueError: if an evaluation came from a different judge. Each judge config's run has
             its own results, since a rate belongs to a judge and its config.
     """
-    evaluations = list(evaluations)
+    # Concurrent calls finish in any order, and a resumed run stores its rows after the first
+    # run's. The stats don't depend on the order today; one order here keeps any later
+    # floating-point sum from making a resumed run's file differ from an uninterrupted one's.
+    evaluations = sorted(evaluations, key=scoring_key)
     info = JudgeInfo(name=judge.name, model=judge.model, version=judge.version)
     for evaluation in evaluations:
         found = (evaluation.judge_name, evaluation.model, evaluation.version)
@@ -564,6 +588,7 @@ def build_results(
             errors=errors.total(),
             errors_by_type={str(kind): count for kind, count in sorted(errors.items())},
         ),
+        limits=limits,
     )
     if status != COMPLETE:
         return AuditResults(run=run, noise=None, operators=[], correction=None, variance=None)
@@ -672,6 +697,9 @@ def format_summary(results: AuditResults) -> str:
         f"Samples: {run.samples}, alpha: {run.alpha}",
         f"Scorings: {scorings.ok} ok, {scorings.errors} failed",
     ]
+    if run.limits is not None:
+        limits = RunLimits(run.limits.max_concurrency, run.limits.rate_limit)
+        lines.append(f"Limits: {describe_limits(limits)}")
     if results.noise is not None:
         lines.append(f"Noise floor: {results.noise.sigma:.3f}")
     if results.correction is not None:

@@ -8,8 +8,21 @@ mutant with its own original and measure the judge's noise (see docs/metrics.md)
   (tests/judges/test_contract.py, ``check_concurrent_calls``) guarantees adapters are safe to
   call from several threads at once. A thread can't be interrupted, so adapters must put a
   timeout on their backend calls: the runner can't stop a call that hangs.
+* Backpressure: a fixed set of ``max_concurrency`` workers take tasks one at a time from a lazy
+  ``TaskPlan``, so a task only exists once a worker is free to score it. However big the run,
+  at most ``max_concurrency`` tasks are made and not yet finished; nothing queues up.
+* With a rate limit (``mtlj.engine.ratelimit``), calls start at most ``rate_limit`` a minute,
+  evenly spaced. Every call waits its turn, retries included, since each is a request the API
+  counts; a scoring the cache answers makes no call and doesn't wait. A run that's stopping
+  makes no call that's still waiting for its turn, and a scoring that never got to its first
+  call isn't written. The summary reports how long calls waited.
+* ``max_concurrency`` and ``rate_limit`` default to the judge's own (``Judge.default_*``), and
+  without those to 4 at a time with no rate limit. ``resolve_limits`` works out what a run uses.
 * Each result goes to a ``ResultSink`` as soon as its call finishes, not at the end, so a run
   that dies part way keeps everything scored so far. ``JsonlSink`` writes one line per scoring.
+* A run can be resumed: given the ``ScoringKey`` of every scoring already stored (``done``), it
+  scores only the rest, in the order a whole run would have. ``JsonlSink.append`` adds them to
+  the results file the run left. ``mtlj.engine.audit.resume_audit`` works out what's stored.
 * A judge call that fails for a reason that passes (a timeout, a dropped connection, a rate
   limit, a server error; see ``mtlj.engine.retry``) is tried again after an exponential
   backoff, up to ``retry.max_attempts`` calls in all. The wait is an asyncio sleep, so the other
@@ -47,8 +60,7 @@ mutant with its own original and measure the judge's noise (see docs/metrics.md)
   record's passages, in order. This is the shape the adapter contract tests
   (tests/judges/test_contract.py, ``PASSAGES``).
 
-Not here yet: rate limiting (MTLJ-96), resuming a run (MTLJ-91) and a Postgres sink
-(MTLJ-26/28).
+Not here yet: a Postgres sink (MTLJ-26/28).
 """
 
 from __future__ import annotations
@@ -57,12 +69,12 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self
+from typing import Any, Literal, Protocol, Self, TextIO
 
 from pydantic import BaseModel
 
@@ -70,6 +82,7 @@ from mtlj.data.mutants import Mutant
 from mtlj.data.records import DatasetRecord, Passage
 from mtlj.engine.cache import CachedScore, CacheKeys
 from mtlj.engine.fixtures import FixtureMissingError
+from mtlj.engine.ratelimit import RateLimiter, check_rate_limit
 from mtlj.engine.retry import (
     DEFAULT_RETRY,
     NO_RETRY,
@@ -92,8 +105,12 @@ ERROR = "error"
 
 # Every text is scored 5 times by default (docs/metrics.md, "Decisions", 2026-10-20).
 DEFAULT_SAMPLES = 5
-# The spike ran 4 calls at a time on gpt-4o-mini without hitting rate limits.
+# The spike ran 4 calls at a time on gpt-4o-mini without hitting rate limits. Used when neither
+# the run nor the judge says (see resolve_limits).
 DEFAULT_MAX_CONCURRENCY = 4
+# A rate limit of 0 means none, even for a judge that has a default one. 0 rather than None,
+# because None means "the judge's default", and an audit file (TOML) has no None to write.
+NO_RATE_LIMIT = 0
 # This many failed calls in a row means the judge is down, not that some calls were unlucky.
 DEFAULT_MAX_CONSECUTIVE_ERRORS = 20
 # Longest error message stored; backend errors can carry a whole response body.
@@ -124,6 +141,10 @@ class RunAbortedError(RuntimeError):
     def __reduce__(self) -> tuple[Any, ...]:
         # So it survives pickling (e.g. from a worker process) with its summary.
         return (type(self), (self.args[0], self.summary))
+
+
+# Identifies one scoring in a run: (kind, target_id, sample_index). A run has one row for each.
+ScoringKey = tuple[str, str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +205,11 @@ class Evaluation(BaseModel):
     retry_errors: tuple[str, ...] = ()
 
 
+def scoring_key(item: EvalTask | Evaluation) -> ScoringKey:
+    """Which scoring a task or its evaluation is: what a resumed run matches them on."""
+    return (item.kind, item.target_id, item.sample_index)
+
+
 @dataclass
 class RunSummary:
     """Counts for a quick look at a run."""
@@ -205,7 +231,66 @@ class RunSummary:
     retried: int = 0  # scorings that needed a retry, whether or not it worked
     retries_by_type: dict[str, int] = field(default_factory=dict)  # each retry's error
     gave_up: int = 0  # failed scorings whose last error was transient (in errors too)
+    # The limits the run used (see resolve_limits), and the rate limit's effect.
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY
+    rate_limit: float | None = None  # calls a minute; None for none
+    rate_limited: int = 0  # calls that had to wait for their turn
+    rate_limit_wait_s: float = 0.0  # their waits added up (several can wait at once)
     elapsed_s: float = 0.0
+    # Scorings a resumed run found stored already, and so didn't do (not in total).
+    already_stored: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class RunLimits:
+    """How hard a run drives its judge: calls at once, and calls a minute (None for no limit)."""
+
+    max_concurrency: int
+    rate_limit: float | None
+
+
+def resolve_limits(
+    judge: Judge, max_concurrency: int | None = None, rate_limit: float | None = None
+) -> RunLimits:
+    """The limits a run uses: those given, else the judge's defaults, else the runner's.
+
+    ``rate_limit`` is calls a minute; ``NO_RATE_LIMIT`` (0) means none, whatever the judge's
+    default. Giving back what this returned (with ``rate_limit or NO_RATE_LIMIT``) gives the
+    same limits, so a run's saved settings rerun with the limits it had.
+
+    Raises:
+        ValueError: a limit, given or the judge's default, isn't valid; a ``TypeError`` for
+            one that isn't a number. Checked before any call.
+    """
+    if max_concurrency is None:
+        max_concurrency = judge.default_max_concurrency
+        source = f"{type(judge).__name__}.default_max_concurrency"
+        if max_concurrency is None:
+            max_concurrency = DEFAULT_MAX_CONCURRENCY
+    else:
+        source = "max_concurrency"
+    if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int):
+        raise TypeError(f"{source} must be an int, got {max_concurrency!r}")
+    if max_concurrency < 1:
+        raise ValueError(f"{source} must be at least 1, got {max_concurrency}")
+
+    if rate_limit is None:
+        limit = judge.default_rate_limit
+        if limit is not None:
+            limit = check_rate_limit(limit, f"{type(judge).__name__}.default_rate_limit")
+    elif not isinstance(rate_limit, bool) and rate_limit == NO_RATE_LIMIT:
+        limit = None
+    else:
+        limit = check_rate_limit(rate_limit)
+    return RunLimits(max_concurrency, limit)
+
+
+def describe_limits(limits: RunLimits) -> str:
+    """``limits`` for people: "4 at a time, at most 120 calls a minute"."""
+    at_a_time = f"{limits.max_concurrency} at a time"
+    if limits.rate_limit is None:
+        return f"{at_a_time}, no rate limit"
+    return f"{at_a_time}, at most {limits.rate_limit:g} calls a minute"
 
 
 class ScoreStore(Protocol):
@@ -280,14 +365,41 @@ class JsonlSink:
     sink is, and must not exist yet, so a new run can't overwrite an old one's results and two
     runs can't share a file. Closing a sink nothing was written to removes the file, so a run
     rejected before any call doesn't block its retry.
+
+    ``JsonlSink.append`` opens a file a stopped run left, to resume it. That file is never
+    removed.
     """
 
     def __init__(self, path: Path) -> None:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         # "x" fails if the file exists. newline="\n" keeps files identical on Windows and Linux.
-        self._file = path.open("x", encoding="utf-8", newline="\n")
+        self._file: TextIO = path.open("x", encoding="utf-8", newline="\n")
         self._written = False
+        self._created = True
+
+    @classmethod
+    def append(cls, path: Path) -> Self:
+        """A sink adding to the results file at ``path``, which must exist.
+
+        Raises:
+            FileNotFoundError: if there's no file at ``path``.
+            ValueError: if its last line has no newline: a write the process died during.
+                Appending to it would join the next row onto it, so the caller must cut it off
+                first (see ``mtlj.engine.audit.resume_audit``).
+        """
+        with path.open("rb") as existing:
+            existing.seek(0, 2)
+            if existing.tell():
+                existing.seek(-1, 2)
+                if existing.read(1) != b"\n":
+                    raise ValueError(f"{path} ends part way through a line; can't append to it")
+        sink = cls.__new__(cls)
+        sink.path = path
+        sink._file = path.open("a", encoding="utf-8", newline="\n")
+        sink._written = False
+        sink._created = False
+        return sink
 
     async def write(self, evaluation: Evaluation) -> None:
         line = evaluation.model_dump_json() + "\n"
@@ -302,7 +414,7 @@ class JsonlSink:
         if self._file.closed:
             return
         self._file.close()
-        if not self._written:
+        if self._created and not self._written:
             self.path.unlink(missing_ok=True)
 
     def __enter__(self) -> Self:
@@ -339,20 +451,60 @@ class TaskPlan:
     """Every scoring a run will do, made one at a time as it's needed.
 
     Its length is the number of scorings. Iterating it more than once gives the same tasks.
+    A plan made ``without`` some scorings leaves them out, and keeps the others in order.
     """
 
     def __init__(
-        self, records: dict[str, DatasetRecord], mutants: list[Mutant], samples: int
+        self,
+        records: dict[str, DatasetRecord],
+        mutants: list[Mutant],
+        samples: int,
+        done: frozenset[ScoringKey] = frozenset(),
     ) -> None:
         self._records = records
         self._mutants = mutants
         self._samples = samples
         self._passages = {rid: tuple(r.context) for rid, r in records.items()}
+        self._done = done
 
-    def __len__(self) -> int:
+    @property
+    def total(self) -> int:
+        """Every scoring of the run, including any this plan leaves out."""
         return self._samples * (len(self._records) + len(self._mutants))
 
+    def __len__(self) -> int:
+        return self.total - len(self._done)
+
+    def without(self, done: Collection[ScoringKey]) -> TaskPlan:
+        """This plan less the scorings in ``done``, such as those a stopped run stored.
+
+        Raises:
+            ValueError: if a scoring in ``done`` isn't one of this plan's: what was stored
+                doesn't belong to this run.
+        """
+        done = frozenset(done) | self._done
+        if not done:
+            return self
+        planned = {scoring_key(task) for task in self._all()}
+        unknown = sorted(done - planned)
+        if unknown:
+            named = "; ".join(f"{k} {t} sample {i}" for k, t, i in unknown[:MAX_MISSING_NAMED])
+            extra = len(unknown) - MAX_MISSING_NAMED
+            more = f" and {extra} more" if extra > 0 else ""
+            raise ValueError(
+                f"{len(unknown)} stored scorings aren't part of this run ({named}{more})"
+            )
+        return TaskPlan(self._records, self._mutants, self._samples, done)
+
     def __iter__(self) -> Iterator[EvalTask]:
+        if not self._done:
+            yield from self._all()
+            return
+        for task in self._all():
+            if scoring_key(task) not in self._done:
+                yield task
+
+    def _all(self) -> Iterator[EvalTask]:
         # Sample by sample, so a run cut short still has some scores for every text.
         for sample_index in range(self._samples):
             for record in self._records.values():
@@ -476,11 +628,14 @@ async def _evaluate(
     executor: ThreadPoolExecutor,
     retry: RetryPolicy = NO_RETRY,
     stop: asyncio.Event | None = None,
-) -> Evaluation:
+    limiter: RateLimiter | None = None,
+) -> Evaluation | None:
     """Score one task on a worker thread, retrying transient failures as ``retry`` says.
 
-    A scoring that fails for good becomes an ERROR evaluation. Once ``stop`` is set (the run is
-    stopping), a failed call isn't retried, and a wait to retry ends early.
+    A scoring that fails for good becomes an ERROR evaluation. With a ``limiter``, every call,
+    retries included, waits for its turn first. Once ``stop`` is set (the run is stopping), a
+    failed call isn't retried, and a wait to retry or for a turn ends early. None when the run
+    stopped before the first call was made: there's nothing to record.
     """
     loop = asyncio.get_running_loop()
     provenance = {
@@ -498,7 +653,40 @@ async def _evaluate(
     }
     # The error each retry followed, in order.
     retry_errors: list[str] = []
+
+    def give_up(exc: Exception, latency_ms: float) -> Evaluation:
+        """The ERROR evaluation for a scoring whose last call failed, raising ``exc``."""
+        attempt = len(retry_errors) + 1
+        message = _error_message(exc)
+        logger.warning(
+            "judge %s failed on %s %s (sample %d) after %d attempt(s): %s: %s",
+            judge.name,
+            task.kind,
+            task.target_id,
+            task.sample_index,
+            attempt,
+            type(exc).__name__,
+            message,
+        )
+        return Evaluation(
+            **provenance,
+            status=ERROR,
+            latency_ms=latency_ms,
+            error_type=type(exc).__name__,
+            error=message,
+            error_kind=TRANSIENT if is_transient(exc) else PERMANENT,
+            attempts=attempt,
+            retry_errors=tuple(retry_errors),
+        )
+
+    # The failed call a retry is due for, and its latency; None before the first call.
+    failed: tuple[Exception, float] | None = None
     while True:
+        if limiter is not None and not await limiter.acquire(stop):
+            # Stopping before this call got its turn: record the last failure, if there was one.
+            return None if failed is None else give_up(*failed)
+        if failed is not None:
+            retry_errors.append(type(failed[0]).__name__)
         # A fresh context per call, so a judge that edits it can't affect other calls.
         context = judge_context(task.passages)
         start = time.perf_counter()
@@ -507,11 +695,9 @@ async def _evaluate(
             break
         except Exception as exc:  # one failed call must not stop the whole run
             latency_ms = (time.perf_counter() - start) * 1000
-            message = _error_message(exc)
             attempt = len(retry_errors) + 1
-            transient = is_transient(exc)
             stopping = stop is not None and stop.is_set()
-            if transient and attempt < retry.max_attempts and not stopping:
+            if is_transient(exc) and attempt < retry.max_attempts and not stopping:
                 delay = retry.delay(attempt, exc)
                 logger.info(
                     "judge %s failed on %s %s (sample %d, attempt %d of %d): %s: %s; "
@@ -523,33 +709,14 @@ async def _evaluate(
                     attempt,
                     retry.max_attempts,
                     type(exc).__name__,
-                    message,
+                    _error_message(exc),
                     delay,
                 )
                 await _wait(delay, stop)
                 if stop is None or not stop.is_set():
-                    retry_errors.append(type(exc).__name__)
+                    failed = (exc, latency_ms)
                     continue
-            logger.warning(
-                "judge %s failed on %s %s (sample %d) after %d attempt(s): %s: %s",
-                judge.name,
-                task.kind,
-                task.target_id,
-                task.sample_index,
-                attempt,
-                type(exc).__name__,
-                message,
-            )
-            return Evaluation(
-                **provenance,
-                status=ERROR,
-                latency_ms=latency_ms,
-                error_type=type(exc).__name__,
-                error=message,
-                error_kind=TRANSIENT if transient else PERMANENT,
-                attempts=attempt,
-                retry_errors=tuple(retry_errors),
-            )
+            return give_up(exc, latency_ms)
 
     counts = result.verdict_counts
     return Evaluation(
@@ -586,9 +753,11 @@ async def run_judge(
     *,
     cache: ScoreStore | None = None,
     samples: int = DEFAULT_SAMPLES,
-    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    max_concurrency: int | None = None,
+    rate_limit: float | None = None,
     max_consecutive_errors: int | None = DEFAULT_MAX_CONSECUTIVE_ERRORS,
     retry: RetryPolicy = DEFAULT_RETRY,
+    done: Collection[ScoringKey] = (),
 ) -> RunSummary:
     """Score every original and mutant ``samples`` times with ``judge``, concurrently.
 
@@ -606,15 +775,22 @@ async def run_judge(
             (see ``mtlj.engine.cache``). ``None``, the default, calls the judge every time. A
             ``FixtureStore`` goes here too; in replay mode the judge is never called.
         samples: how many times each text is scored.
-        max_concurrency: the most judge calls in flight at once.
+        max_concurrency: the most judge calls in flight at once. ``None``, the default, uses
+            the judge's ``default_max_concurrency``, or ``DEFAULT_MAX_CONCURRENCY``.
+        rate_limit: the most judge calls started a minute, retries included, evenly spaced
+            (see ``mtlj.engine.ratelimit``). ``None``, the default, uses the judge's
+            ``default_rate_limit``; ``NO_RATE_LIMIT`` (0) means none.
         max_consecutive_errors: stop the run once this many scorings in a row have failed,
             after their retries. ``None`` never stops.
         retry: how transient failures are retried (see ``mtlj.engine.retry``). By default up
             to 6 calls per scoring; ``NO_RETRY`` records every failure at once.
+        done: the scorings already stored, to resume a stopped run: they're left out, and the
+            rest are done in the order the whole run would have done them.
 
     Raises:
-        ValueError: for bad arguments (see ``build_tasks``), a judge whose name, model or
-            version isn't a non-empty string, or, with a cache, a judge whose
+        ValueError: for bad arguments (see ``build_tasks`` and ``resolve_limits``), a scoring in
+            ``done`` that isn't one of the run's, a judge
+            whose name, model or version isn't a non-empty string, or, with a cache, a judge whose
             ``cache_settings()`` can't be written as JSON, before any call is made.
         FixtureMissingError: replaying from a ``FixtureStore`` that lacks any of the scorings,
             before any call is made.
@@ -623,13 +799,21 @@ async def run_judge(
         Exception: whatever ``sink.write`` raised first (or anything else that went wrong
             outside the judge call), with the run's summary as a note. Nothing is written after.
     """
-    if max_concurrency < 1:
-        raise ValueError(f"max_concurrency must be at least 1, got {max_concurrency}")
+    limits = resolve_limits(judge, max_concurrency, rate_limit)
+    max_concurrency = limits.max_concurrency
     if max_consecutive_errors is not None and max_consecutive_errors < 1:
         raise ValueError(f"max_consecutive_errors must be at least 1, got {max_consecutive_errors}")
     check_identity(judge)
-    tasks = build_tasks(records, mutants, samples)
-    summary = RunSummary(judge.name, judge.model, judge.version, samples)
+    tasks = build_tasks(records, mutants, samples).without(done)
+    summary = RunSummary(
+        judge.name,
+        judge.model,
+        judge.version,
+        samples,
+        max_concurrency=max_concurrency,
+        rate_limit=limits.rate_limit,
+        already_stored=tasks.total - len(tasks),
+    )
     # Works out the judge's part of every key now, so a judge that can't be cached costs nothing.
     keys = CacheKeys(judge) if cache is not None else None
     if not tasks:
@@ -639,14 +823,23 @@ async def run_judge(
     if cache is not None:
         logger.info("response cache: %s%s", cache.path, " (refreshing)" if cache.refresh else "")
 
+    if summary.already_stored:
+        logger.info(
+            "resuming: %d of %d scorings already stored, %d to go",
+            summary.already_stored,
+            tasks.total,
+            len(tasks),
+        )
     logger.info(
-        "scoring %d texts x %d samples with %s (%s), %d at a time",
-        len(tasks) // samples,
+        "scoring %d texts x %d samples with %s (%s), %s",
+        tasks.total // samples,
         samples,
         judge.name,
         judge.model,
-        max_concurrency,
+        describe_limits(limits),
     )
+    # Made here, inside the run's event loop, which it belongs to.
+    limiter = RateLimiter(limits.rate_limit) if limits.rate_limit is not None else None
     started = time.perf_counter()
     consecutive_errors = 0
     # Why the run is stopping early, if it is. Workers take no new task once either is set.
@@ -687,7 +880,10 @@ async def run_judge(
                         missing=1,
                     )
                 else:
-                    evaluation = await _evaluate(judge, task, executor, retry, stop)
+                    scored = await _evaluate(judge, task, executor, retry, stop, limiter)
+                    if scored is None:
+                        return  # the run stopped before this scoring's first call
+                    evaluation = scored
                     if key is not None and cache is not None and evaluation.status == OK:
                         # Before the write, so a score that was paid for is kept if the sink fails.
                         cache.put(key, judge, _cache_entry(evaluation))
@@ -740,6 +936,9 @@ async def run_judge(
         executor.shutdown(wait=False, cancel_futures=True)
 
     summary.elapsed_s = time.perf_counter() - started
+    if limiter is not None:
+        summary.rate_limited = limiter.throttled
+        summary.rate_limit_wait_s = limiter.waited_s
     lookups = summary.cache_hits + summary.cache_misses
     summary.cache_hit_rate = summary.cache_hits / lookups if lookups else None
     if failure is not None:
@@ -762,9 +961,11 @@ def run_judge_sync(
     *,
     cache: ScoreStore | None = None,
     samples: int = DEFAULT_SAMPLES,
-    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    max_concurrency: int | None = None,
+    rate_limit: float | None = None,
     max_consecutive_errors: int | None = DEFAULT_MAX_CONSECUTIVE_ERRORS,
     retry: RetryPolicy = DEFAULT_RETRY,
+    done: Collection[ScoringKey] = (),
 ) -> RunSummary:
     """``run_judge`` for code that isn't async, such as the CLI."""
     return asyncio.run(
@@ -776,7 +977,9 @@ def run_judge_sync(
             cache=cache,
             samples=samples,
             max_concurrency=max_concurrency,
+            rate_limit=rate_limit,
             max_consecutive_errors=max_consecutive_errors,
             retry=retry,
+            done=done,
         )
     )

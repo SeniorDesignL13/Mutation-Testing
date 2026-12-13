@@ -1,0 +1,35 @@
+@startuml
+!include _style.iuml
+skinparam defaultFontSize 16
+skinparam ParticipantPadding 0
+hide footbox
+autonumber
+participant "CLI" as CLI
+participant "run_\naudit" as Audit
+participant "Runner" as Run
+participant "Response\ncache or\nfixtures" as Cache
+participant "Judge\nadapter" as Judge
+participant "Judge\nbackend" as Back
+[-> CLI : mtlj audit\nrun
+CLI -> CLI : validate\nsettings\n(exit 2)
+CLI -> CLI : generate\nmutants;\nconfirm if\n> 1,000
+CLI -> Audit : run_audit
+Audit -> Run : run_judge\n_sync
+loop each scoring, up to 4 at once
+  Run -> Cache : get(key)
+  alt key stored
+    Cache --> Run : score
+  else
+    Run -> Judge : judge(input,\noutput, context)
+    Judge -> Back : model\ncall
+    Back --> Judge : verdicts
+    Judge --> Run : JudgeResult
+    Run -> Cache : put(key,\nscore)
+  end
+  Run -> Run : append to\nevaluations\n.jsonl
+end
+Run --> Audit : RunSummary
+Audit -> Audit : write\nresults\n.json
+Audit --> CLI : results
+[<-- CLI : summary
+@enduml
