@@ -118,7 +118,13 @@ def _select_judge(name: str, model: str | None, param_hint: str = "--judge") -> 
         raise typer.BadParameter(
             f"unknown judge {name!r}; choose from {sorted(JUDGES)}", param_hint=param_hint
         )
-    return JUDGES[name](model)
+    from mtlj.judges.ollama import OllamaError
+
+    try:
+        return JUDGES[name](model)
+    except OllamaError as exc:
+        hint = "--model" if param_hint == "--judge" else param_hint
+        raise typer.BadParameter(str(exc), param_hint=hint) from exc
 
 
 def _settings(

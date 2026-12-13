@@ -98,6 +98,9 @@ class JudgeInfo(_Model):
     name: str
     model: str
     version: str
+    # How a locally served model ran (Judge.serving): backend, model, digest, quantization,
+    # parameter_size. None for a hosted judge, and in files written before runs recorded it.
+    serving: dict[str, str | None] | None = None
 
 
 class Scorings(_Model):
@@ -543,7 +546,9 @@ def build_results(
     # run's. The stats don't depend on the order today; one order here keeps any later
     # floating-point sum from making a resumed run's file differ from an uninterrupted one's.
     evaluations = sorted(evaluations, key=scoring_key)
-    info = JudgeInfo(name=judge.name, model=judge.model, version=judge.version)
+    serving = getattr(judge, "serving", None)
+    serving = dict(serving) if serving is not None else None
+    info = JudgeInfo(name=judge.name, model=judge.model, version=judge.version, serving=serving)
     for evaluation in evaluations:
         found = (evaluation.judge_name, evaluation.model, evaluation.version)
         if found != (info.name, info.model, info.version):
@@ -690,8 +695,13 @@ def format_summary(results: AuditResults) -> str:
     run = results.run
     judge = run.judge
     scorings = run.scorings
+    served = ""
+    if judge.serving:
+        details = [judge.serving.get(key) for key in ("quantization", "parameter_size")]
+        backend = judge.serving.get("backend", "locally")
+        served = f", served by {backend}" + "".join(f", {d}" for d in details if d)
     lines = [
-        f"Judge: {judge.name} ({judge.model}, version {judge.version})",
+        f"Judge: {judge.name} ({judge.model}, version {judge.version}{served})",
         f"Dataset: {run.dataset} ({run.n_records} records)",
         f"Status: {run.status}" + (f" ({run.reason})" if run.reason else ""),
         f"Samples: {run.samples}, alpha: {run.alpha}",
