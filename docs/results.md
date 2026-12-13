@@ -21,6 +21,47 @@ it in Python. [metrics.md](metrics.md) defines every metric below.
 The file holds no timestamps, so the same run always gives identical bytes. A run that was
 stopped and resumed gives the same bytes as one that never stopped.
 
+## The response cache
+
+`mtlj audit run` and `mtlj audit resume` keep every score the judge returns in one SQLite file,
+`runs/response-cache.sqlite`, shared by every run. Before calling the judge, a run looks the
+scoring up there, and a scoring it finds costs nothing and takes no time. So:
+
+- **The same audit again** is answered entirely from the cache. The run prints
+  `Response cache (...): 785 of 785 scorings answered from it (100.0% hit rate)`.
+- **A run with one operator changed** calls the judge only for that operator's mutants. The
+  originals and every other operator's mutants are the same texts as before, so they're hits.
+- **A resume** looks up only the scorings the run is missing. A scoring already in
+  `evaluations.jsonl` is never looked up or stored again, so nothing is counted twice.
+
+A cached scoring's line in `evaluations.jsonl` has `"cached": true` and the latency of the call
+that first made it. `results.json` is the same whether its scores were cached or not.
+
+**What makes a hit.** The key is the judge (its name, model, version, score range and settings,
+so the DeepEval and DeepEval-penalized configs never share a score), the exact question, answer
+and passages, and the sample number. Each of a run's samples of a text is its own entry, so a
+rerun gets back the same 5 samples, not one score 5 times, and the noise floor is unchanged. A run
+with more samples calls the judge only for the new ones. A new judge or library version makes
+new entries. Failed scorings are never cached, so they're tried again next time.
+
+**Options.**
+
+| Option | What it does |
+|---|---|
+| (none) | Use `runs/response-cache.sqlite`, creating it if needed |
+| `--cache FILE` | Use another file, for example one per study |
+| `--refresh-cache` | Call the judge for every scoring, and replace the cached scores with the new ones. For fresh samples of texts already scored |
+| `--no-cache` | Call the judge for every scoring and store nothing |
+
+**Clearing it.** Delete the file (and any `response-cache.sqlite-wal` or `-shm` next to it) when
+no run is using it. Nothing else refers to it: runs keep their own scores in their directories.
+
+**Custom judges.** A judge whose settings can't be written as JSON, such as a `CallableJudge`,
+can't be cached safely: two of them with the same name could be given each other's scores. With
+the default cache, such a run goes on without a cache and prints a warning. With `--cache` or
+`--refresh-cache`, it stops with exit code 2. A judge class can say what decides its scores with
+`cache_settings()` (see [Auditing your own judge](adapters.md)).
+
 ## Resuming a run
 
 A run that stopped part way, for whatever reason (the judge went down, Ctrl+C, `docker stop`,

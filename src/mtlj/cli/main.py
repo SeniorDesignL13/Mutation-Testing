@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import os
+import sqlite3
 import sys
 from collections.abc import Callable
 from datetime import datetime
@@ -48,6 +49,7 @@ from mtlj.judges.base import Judge
 
 if TYPE_CHECKING:
     from mtlj.engine.audit import RetryErrors
+    from mtlj.engine.cache import ResponseCache
     from mtlj.engine.results import AuditResults
     from mtlj.engine.run_state import AuditState
 
@@ -60,6 +62,8 @@ audit_app = typer.Typer(help="Run audits and read their results.", no_args_is_he
 app.add_typer(audit_app, name="audit")
 
 DEFAULT_RUNS_DIR = Path("runs")
+# Shared by every run, so a rerun pays only for calls no earlier run made (see docs/results.md).
+DEFAULT_CACHE_FILE = DEFAULT_RUNS_DIR / "response-cache.sqlite"
 # Runs bigger than this ask first: judges bill per call, and a whole corpus takes hours.
 CONFIRM_ABOVE_SCORINGS = 1000
 
@@ -270,6 +274,23 @@ def audit_run(
     output: Annotated[
         Path | None, typer.Option(help="Empty directory for the run. Default: under runs/.")
     ] = None,
+    cache: Annotated[
+        Path | None,
+        typer.Option(
+            help="Response cache file: scorings it holds aren't paid for again. "
+            f"Default: {DEFAULT_CACHE_FILE.as_posix()}.",
+        ),
+    ] = None,
+    no_cache: Annotated[
+        bool, typer.Option("--no-cache", help="Call the judge for every scoring.")
+    ] = False,
+    refresh_cache: Annotated[
+        bool,
+        typer.Option(
+            "--refresh-cache",
+            help="Call the judge for every scoring and store the new scores in the cache.",
+        ),
+    ] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Don't ask before a big run.")] = False,
 ) -> None:
     """Generate mutants, score them with a judge, and report how the judge did.
@@ -302,6 +323,9 @@ def audit_run(
         },
     )
     chosen = _select_judge(settings.judge, settings.model, hint("judge"))
+    cache_path = _usable_cache(
+        chosen, _cache_path(cache, no_cache, refresh_cache), cache is not None or refresh_cache
+    )
     run_dir = (
         Path(settings.output)
         if settings.output is not None
@@ -358,33 +382,94 @@ def audit_run(
         typer.confirm("Judges bill per call. Continue?", abort=True)
 
     summaries: list[RunSummary] = []
+    with _open_cache(cache_path, refresh_cache) as responses:
+        try:
+            results = run_audit(
+                generation,
+                chosen,
+                run_dir,
+                dataset=settings.dataset,
+                samples=samples,
+                max_concurrency=concurrency,
+                rate_limit=rate,
+                saved_files=saved,
+                cache=responses,
+                on_summary=summaries.append,
+            )
+        except FileExistsError as exc:
+            # Another run took the directory after the checks above; nothing was written to it.
+            raise typer.BadParameter(str(exc), param_hint=hint("output")) from exc
+        except RunInUseError as exc:
+            typer.echo(f"Error: the run can't start: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
+        _report(results, summaries, run_dir, responses)
+
+
+def _cache_path(cache: Path | None, no_cache: bool, refresh_cache: bool) -> Path | None:
+    """The response cache file the options ask for, or None for no cache."""
+    if no_cache and (cache is not None or refresh_cache):
+        option = "--cache" if cache is not None else "--refresh-cache"
+        raise typer.BadParameter(f"can't be used with {option}", param_hint="--no-cache")
+    if no_cache:
+        return None
+    return cache if cache is not None else DEFAULT_CACHE_FILE
+
+
+def _usable_cache(judge: Judge, path: Path | None, asked: bool) -> Path | None:
+    """``path``, or None when ``judge`` can't be cached and the cache is only the default.
+
+    A judge whose settings can't be written as JSON (such as a CallableJudge) can't be cached
+    safely. With the default cache, the run goes on without one and says so; with ``--cache``
+    or ``--refresh-cache`` asked for, it exits 2 before anything is generated or paid for.
+    """
+    if path is None:
+        return None
+    from mtlj.engine.cache import CacheKeys
+
     try:
-        results = run_audit(
-            generation,
-            chosen,
-            run_dir,
-            dataset=settings.dataset,
-            samples=samples,
-            max_concurrency=concurrency,
-            rate_limit=rate,
-            saved_files=saved,
-            on_summary=summaries.append,
-        )
-    except FileExistsError as exc:
-        # Another run took the directory after the checks above; nothing was written to it.
-        raise typer.BadParameter(str(exc), param_hint=hint("output")) from exc
-    except RunInUseError as exc:
-        typer.echo(f"Error: the run can't start: {exc}", err=True)
+        CacheKeys(judge)
+    except ValueError as exc:
+        if not asked:
+            typer.echo(f"Warning: running without the response cache: {exc}", err=True)
+            return None
+        typer.echo(f"Error: {exc} (--no-cache)", err=True)
         raise typer.Exit(code=2) from exc
-    _report(results, summaries, run_dir)
+    return path
 
 
-def _report(results: AuditResults, summaries: list[RunSummary], run_dir: Path) -> None:
+def _open_cache(
+    path: Path | None, refresh: bool
+) -> contextlib.AbstractContextManager[ResponseCache | None]:
+    """The response cache at ``path`` (none for None), opened, or exit 2 if it can't be."""
+    if path is None:
+        return contextlib.nullcontext()
+    from mtlj.engine.cache import ResponseCache
+
+    try:
+        return ResponseCache(path, refresh=refresh)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        typer.echo(f"Error: can't open the response cache {path}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _report(
+    results: AuditResults,
+    summaries: list[RunSummary],
+    run_dir: Path,
+    cache: ResponseCache | None = None,
+) -> None:
     """Print a finished run's summary, and exit 1 unless it completed."""
     from mtlj.engine.results import ABORTED, COMPLETE, format_summary
 
     typer.echo(f"\n{format_summary(results)}")
     for summary in summaries:
+        if cache is not None and summary.cache_hit_rate is not None:
+            refreshing = ", refreshing" if cache.refresh else ""
+            typer.echo(
+                f"Response cache ({cache.path}{refreshing}): {summary.cache_hits} of "
+                f"{summary.cache_hits + summary.cache_misses} scorings answered from it "
+                f"({summary.cache_hit_rate:.1%} hit rate)"
+            )
         if summary.rate_limit is not None:
             typer.echo(
                 f"Rate limit: {summary.rate_limited} calls waited "
@@ -448,6 +533,23 @@ def audit_resume(
             "the judge being down), 'all', or 'none'.",
         ),
     ] = "transient",
+    cache: Annotated[
+        Path | None,
+        typer.Option(
+            help="Response cache file: scorings it holds aren't paid for again. "
+            f"Default: {DEFAULT_CACHE_FILE.as_posix()}.",
+        ),
+    ] = None,
+    no_cache: Annotated[
+        bool, typer.Option("--no-cache", help="Call the judge for every scoring.")
+    ] = False,
+    refresh_cache: Annotated[
+        bool,
+        typer.Option(
+            "--refresh-cache",
+            help="Call the judge for every scoring and store the new scores in the cache.",
+        ),
+    ] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Don't ask before a big run.")] = False,
 ) -> None:
     """Carry on a run that stopped, scoring only what it's missing.
@@ -496,8 +598,12 @@ def audit_resume(
     except (AuditConfigError, typer.BadParameter) as exc:
         message = exc.format_message() if isinstance(exc, click.ClickException) else exc
         raise cannot(message) from exc
+    cache_path = _usable_cache(
+        chosen, _cache_path(cache, no_cache, refresh_cache), cache is not None or refresh_cache
+    )
 
     summaries: list[RunSummary] = []
+    responses: ResponseCache | None = None
     try:
         # Held from the check to the end, so a run still scoring is refused before anything is
         # shown or asked, and what's shown is what's resumed.
@@ -523,16 +629,18 @@ def audit_resume(
             )
             if plan.remaining > CONFIRM_ABOVE_SCORINGS and not yes:
                 typer.confirm("Judges bill per call. Continue?", abort=True)
-            results = execute_resume(
-                plan,
-                chosen,
-                max_concurrency=limits.max_concurrency,
-                rate_limit=limits.rate_limit or NO_RATE_LIMIT,
-                on_summary=summaries.append,
-            )
+            with _open_cache(cache_path, refresh_cache) as responses:
+                results = execute_resume(
+                    plan,
+                    chosen,
+                    max_concurrency=limits.max_concurrency,
+                    rate_limit=limits.rate_limit or NO_RATE_LIMIT,
+                    cache=responses,
+                    on_summary=summaries.append,
+                )
     except (NotResumableError, RunInUseError, TypeError, ValueError) as exc:
         raise cannot(exc) from exc
-    _report(results, summaries, run_dir)
+    _report(results, summaries, run_dir, responses)
 
 
 @audit_app.command("show")
