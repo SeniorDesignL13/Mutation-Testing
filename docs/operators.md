@@ -18,6 +18,7 @@ runs.
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
 | `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
+| `sentence_reordering` | preserving | `round(intensity × n)` of the `n` movable sentences reordered (at least 2) | not in the default battery yet |
 | `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | not in the default battery yet |
 
 ## Preserving
@@ -53,6 +54,42 @@ raises `ClaimChangedError` instead of returning a mutant. Intensity is all or no
 above 0 converts the whole answer, and 0 changes nothing. Prose sent to `reformat_to_prose`, and
 any answer already in the target layout, comes back unchanged. Most corpus answers are prose,
 so `reformat_to_prose` only applies to the few that are lists.
+
+### `sentence_reordering`
+
+Moves sentences whose order carries no meaning, changing no word. Every sentence stays whole,
+and the spaces and line breaks between sentences stay where they are. A faithfulness judge checks
+each claim against the passages, so it should be indifferent to order.
+
+A sentence only moves when all of these hold. Otherwise it stays in place, and
+`details["kept_in_place"]` says why:
+
+| Rule | Reason recorded |
+|---|---|
+| The [pronoun-reference safety check](#pronoun-reference-safety-check-for-sentence-reordering) lets it move on its own: it doesn't refer back, and the next sentence doesn't refer back to it | `refers back or is referred to` |
+| Stricter than the check: it has no third-person pronoun at all. In "On the first finger, it suggests egotism", the check takes "finger" for the antecedent, but "it" is the ring from the sentence before | `refers back or is referred to` |
+| The answer has no instructions. Steps are done in order, so if any sentence is a verb with no subject ("Preheat the oven."), nothing in the answer moves. spaCy tags some cooking verbs as nouns ("Saute", "Grease"), so one recognized step stands for all | `instruction`, `answer gives steps` |
+| It isn't on a list line (`- `, `* `, `1. `, `a) `...) | `list item` |
+| It doesn't span a line break | `spans a line break` |
+| It's a whole sentence: capital letter or digit first, `.` `!` or `?` last, a verb, and at least three words | `not a whole sentence` |
+
+**Intensity** is the share of the movable sentences that are reordered. `round(intensity × n)`
+of the `n` movable sentences are picked at random, and each moves into another picked
+sentence's slot, so none keeps its place. Any intensity above 0 reorders at least two
+sentences when two can move. Intensity 0, or an answer with fewer than two movable sentences,
+changes nothing. `details` records the movable sentences, the moves as `[slot, sentence moved
+in]` pairs, the share reordered, and the safety check's summary.
+
+**Coverage.** On corpus-v1 at intensity 1.0, 129 of the 919 answers (14%) get a reordering:
+1,736 sentences are held by references, 2,716 by answers that give steps, and 546 can move. The
+rules choose a valid mutant over a common one: a miss would make the mutant degrading while it
+is counted as preserving.
+
+**Known limit.** A definite description can point back as a pronoun does ("Paris is the
+capital. The city has 2 million people."), and the rules don't catch it. The safety check's
+fixture set (`tests/fixtures/pronoun_safety/cases.json`) is the place to add such cases.
+
+It isn't in `default_battery()` yet.
 
 ### Pronoun-reference safety check (for sentence reordering)
 
