@@ -15,9 +15,6 @@ This is the metric in ``ragas.metrics.collections`` (Ragas 0.4), not the legacy
 the answer into statements, one gives every statement a verdict of 1 (it can be inferred from the
 context) or 0. The score is the share of verdicts that are 1. Unlike DeepEval, there is no
 "borderline" verdict (see docs/judges.md), so the ``borderline`` count is always 0.
-
-Ragas 0.4.3 can't be imported with the langchain-community in uv.lock, which dropped a module
-Ragas still imports; ``_import_metric`` stands in for it until Ragas is fixed.
 """
 
 from __future__ import annotations
@@ -25,8 +22,6 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-import sys
-import types
 from collections.abc import Callable
 from functools import partial
 from importlib.metadata import version as installed_version
@@ -57,16 +52,6 @@ def _import_metric() -> type[Faithfulness]:
     Imported here because Ragas adds seconds to startup, which every mtlj command would
     otherwise pay for.
     """
-    module = "langchain_community.chat_models.vertexai"
-    if module not in sys.modules:
-        try:
-            __import__(module)
-        except ImportError:
-            # ragas.llms only uses this class to tell LangChain models from others, and
-            # langchain-community 0.4 no longer has the module.
-            stub = types.ModuleType(module)
-            stub.ChatVertexAI = type("ChatVertexAI", (), {})  # type: ignore[attr-defined]
-            sys.modules[module] = stub
     from ragas.metrics.collections import Faithfulness
 
     return Faithfulness
