@@ -260,7 +260,7 @@ def sample_run(
         size=size,
         min_per_operator=min_per_operator,
         seed=seed,
-        source_run=run_dir.resolve().as_posix(),
+        source_run=run_dir.as_posix(),
         mutants_sha256=digest,
     )
 
