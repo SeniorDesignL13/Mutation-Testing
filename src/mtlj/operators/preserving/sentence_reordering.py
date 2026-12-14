@@ -107,6 +107,35 @@ def _strict_reasons(sentence: SentenceSafety, sent: Any) -> tuple[str, ...]:
     return ()
 
 
+def _subject_lemma(sent: Any) -> str | None:
+    """The sentence's subject noun, singular ("feather" for "Black feathers symbolize...")."""
+    for token in sent:
+        if (
+            token.dep_ in {"nsubj", "nsubjpass"}
+            and token.head == sent.root
+            and token.pos_ in {"NOUN", "PROPN"}
+        ):
+            # The shared pipeline has no lemmatizer, so plurals are folded by tag.
+            word = token.lower_
+            return word[:-1] if token.tag_ in {"NNS", "NNPS"} and word.endswith("s") else word
+    return None
+
+
+def _parallel_runs(movable: list[int], subjects: list[str | None]) -> list[list[int]]:
+    """Runs of two or more consecutive movable sentences that share a subject noun."""
+    runs: list[list[int]] = []
+    for index in movable:
+        subject = subjects[index]
+        if subject is None:
+            continue
+        run = runs[-1] if runs else None
+        if run and run[-1] == index - 1 and subjects[run[-1]] == subject:
+            run.append(index)
+        else:
+            runs.append([index])
+    return [run for run in runs if len(run) >= 2]
+
+
 def _has_verb(sent: Any) -> bool:
     return any(token.pos_ in {"VERB", "AUX"} for token in sent)
 
@@ -224,14 +253,27 @@ class SentenceReorderingOperator(MutationOperator):
                 reason = _kept_reason(text, start, sentence.text, sent)
                 if reason is not None:
                     kept[sentence.index] = reason
-        eligible = [s.index for s in safety.sentences if s.index not in kept]
+        # Only parallel items move, within their own run: consecutive sentences with the same
+        # subject noun ("Black feathers symbolize...", "Gray feathers represent...").
+        runs = _parallel_runs(
+            [s.index for s in safety.sentences if s.index not in kept],
+            [_subject_lemma(sent) for sent in sents],
+        )
+        in_runs = {index for run in runs for index in run}
+        for index in range(len(sents)):
+            if index not in kept and index not in in_runs:
+                kept[index] = "not part of a run of parallel sentences"
+        eligible = sorted(in_runs)
 
-        count = round(intensity * len(eligible))
-        count = max(count, 2) if intensity > 0 and len(eligible) >= 2 else 0
-        chosen = sorted(rng.sample(eligible, count)) if count else []
-        order = _derangement(chosen, rng) if chosen else []
-        # Slot chosen[i] now holds the sentence that was at order[i].
-        source = dict(zip(chosen, order, strict=True))
+        source: dict[int, int] = {}
+        for run in runs:
+            count = round(intensity * len(run))
+            count = max(count, 2) if intensity > 0 else 0
+            chosen = sorted(rng.sample(run, count)) if count else []
+            if chosen:
+                # Slot chosen[i] now holds the sentence that was at order[i].
+                source.update(zip(chosen, _derangement(chosen, rng), strict=True))
+        chosen = sorted(source)
 
         pieces: list[str] = []
         previous_end = 0
