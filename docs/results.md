@@ -171,12 +171,26 @@ Both `overall` and `result` hold:
 interval `headline_interval` names, and say which it is: intervals from runs of different sizes
 aren't the same kind.
 
-Detection rate adds `detected`. Spurious sensitivity adds `flagged`, `penalized` and `rewarded`.
+Detection rate adds `detected` and `verdict_shift`. Spurious sensitivity adds `flagged`, `penalized` and `rewarded`.
 Read either rate against `alpha`, not against 0: a judge blind to the operator still hits about
 `alpha` of mutants through noise. The four test fields are null when the test wasn't run. That's
 when nothing is testable, and in an `overall` that pools several intensities, because the test
 assumes independent mutants. A judge blind to the change came out above chance 7.9% of the time
 when pooled, in a simulation with 20 records, 4 intensities and N = 5.
+
+`verdict_shift` is the share of mutants the score missed but whose "yes" verdicts still dropped
+beyond noise ([metrics.md](metrics.md#verdict-shift-without-score-drop)). It's null for a judge
+that reports no verdict counts, and in files written before it existed, so it needed no schema
+bump. Its fields:
+
+| Field | Meaning |
+|---|---|
+| `rate`, `wilson_ci` | `shifted` ÷ `testable`, and its Wilson interval. Null when nothing is testable |
+| `shifted` | Mutants not detected by the score whose yes share dropped by more than `tau` |
+| `testable` | The denominator: the mutants detection rate tests that also have verdict counts and headroom. `missed` + `detected` |
+| `missed`, `detected` | The testable mutants the score didn't detect, and did |
+| `excluded` | Testable-by-score mutants verdicts can't test: `no_counts` and `no_headroom` |
+| `sigma`, `tau`, `n_samples` | The yes share's noise floor and threshold, at N scorings on both sides |
 
 `dose_response` is the operator's fitted curve and onset
 ([metrics.md](metrics.md#dose-response-curve)). It's null unless two or more intensities above 0
