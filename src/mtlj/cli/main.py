@@ -58,6 +58,8 @@ app = typer.Typer(
 )
 audit_app = typer.Typer(help="Run audits and read their results.", no_args_is_help=True)
 app.add_typer(audit_app, name="audit")
+annotate_app = typer.Typer(help="Prepare edits for human review.", no_args_is_help=True)
+app.add_typer(annotate_app, name="annotate")
 
 DEFAULT_RUNS_DIR = Path("runs")
 # Runs bigger than this ask first: judges bill per call, and a whole corpus takes hours.
@@ -548,3 +550,36 @@ def audit_show(
         typer.echo(f"Can't read results: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(format_summary(results))
+
+
+@annotate_app.command("sample")
+def annotate_sample(
+    run_dir: Annotated[Path, typer.Argument(help="The finished run to sample from.")],
+    output: Annotated[
+        Path, typer.Option(help="New or empty directory for sheet.csv, key.csv and sample.json.")
+    ],
+    size: Annotated[int, typer.Option(min=1, help="How many edits to sample.")] = 100,
+    min_per_operator: Annotated[
+        int, typer.Option(min=0, help="Fewest edits for every operator.")
+    ] = 10,
+    seed: Annotated[int, typer.Option(help="Seed, so the same sample can be drawn again.")] = 0,
+) -> None:
+    """Draw a stratified sample of a run's edits, as a sheet for reviewers to label."""
+    from mtlj.validation.sampling import (
+        check_output_dir,
+        format_allocation,
+        sample_run,
+        write_sample,
+    )
+
+    try:
+        check_output_dir(output)
+        sample = sample_run(run_dir, size=size, min_per_operator=min_per_operator, seed=seed)
+        write_sample(sample, output)
+    except (FileExistsError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(format_allocation(sample))
+    if sample.took_all:
+        typer.echo(f"\nThe run has only {sample.size} edits, fewer than {size}, so all are taken.")
+    typer.echo(f"\nSampled {sample.size} edits (seed {seed}). Saved to {output}")
