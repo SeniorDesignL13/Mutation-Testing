@@ -88,6 +88,38 @@ def test_fewer_verdicts_than_claims_keeps_both_counts():
     assert result.n_claims == 3
 
 
+def test_more_verdicts_than_claims_keeps_the_score_without_counts():
+    # 7 of 1,735 live pilot scorings did this, all on long mutant answers (MTLJ-105).
+    llm = FakeLLM(["yes", "yes", "no"], claims=["a", "b"])
+
+    result = judge_with(llm)("q", "a", CONTEXT)
+
+    assert result.score == pytest.approx(2 / 3)  # DeepEval scores over the verdicts it got.
+    assert result.verdict_counts is None
+    assert result.n_claims is None
+
+
+async def test_more_verdicts_than_claims_scores_through_the_runner_without_error():
+    record = DatasetRecord(
+        record_id="r1", source_dataset="test", question="q", context=PASSAGES, answer="a"
+    )
+    sink = MemorySink()
+
+    summary = await run_judge(
+        judge_with(FakeLLM(["yes", "no", "no"], claims=["a"])), [record], [], sink, samples=1
+    )
+
+    assert (summary.ok, summary.errors) == (1, 0)
+    (row,) = sink.evaluations
+    assert row.score == pytest.approx(1 / 3)
+    assert (row.verdict_yes, row.verdict_borderline, row.verdict_no, row.n_claims) == (
+        None,
+        None,
+        None,
+        None,
+    )
+
+
 def test_answer_with_no_claims_scores_one_with_zero_counts():
     result = judge_with(FakeLLM([]))("q", "a", CONTEXT)
 

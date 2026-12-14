@@ -914,7 +914,7 @@ def test_no_cache_with_another_cache_option_is_a_usage_error(
     result = runner.invoke(app, audit_args(tmp_path, "--no-cache", *other))
 
     assert result.exit_code == 2
-    assert "--no-cache" in result.output
+    assert "--no-cache" in click.unstyle(result.output)
     assert not (tmp_path / "run").exists()
 
 

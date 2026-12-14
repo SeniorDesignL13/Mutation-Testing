@@ -6,7 +6,7 @@ Every `mtlj audit run` leaves one directory:
 |---|---|
 | `results.json` | The results. This is what the dashboard, CI and analysis read |
 | `evaluations.jsonl` | Every scoring, one line each, including failures and verdict counts |
-| `originals.jsonl`, `mutants.jsonl`, `skipped.jsonl` | What was scored, and what was skipped and why |
+| `originals.jsonl`, `mutants.jsonl`, `skipped.jsonl` | What was scored, and what was skipped and why: `no_change`, `operator_error`, `invalid` (a broken degrading mutant, see [operators.md](operators.md#validity-filter)) or `repeated_dose` |
 | `excluded.jsonl` | Records left out before any mutant was made, and why (see [corpus-v1.md](corpus-v1.md#sanity-checks)) |
 | `run.json` | The seed, battery and library versions behind the mutants |
 | `config.toml` | The settings the run used, as an audit file `mtlj audit run --config` can rerun. It names the judge's model even when the run used the default. `output` is left out so a rerun gets its own directory. A dataset file is referenced by its absolute path, not copied |
@@ -61,6 +61,23 @@ can't be cached safely: two of them with the same name could be given each other
 the default cache, such a run goes on without a cache and prints a warning. With `--cache` or
 `--refresh-cache`, it stops with exit code 2. A judge class can say what decides its scores with
 `cache_settings()` (see [Auditing your own judge](adapters.md)).
+
+## Verdict counts
+
+A judge that rules on claims one by one (DeepEval and Ragas faithfulness) stores, on each
+scoring's line in `evaluations.jsonl`, how many claims it extracted (`n_claims`) and how many
+verdicts came back yes, borderline and no (`verdict_yes`, `verdict_borderline`, `verdict_no`).
+
+`n_claims` is not the denominator of the score. Both judges score the share of faithful
+verdicts among the verdicts they got back, and the verdicts don't always match the claims:
+
+- **Fewer verdicts than claims.** The judge skipped some claims. All four fields are kept, and
+  the verdicts sum to less than `n_claims`.
+- **More verdicts than claims.** This happens now and then on long answers (7 of 1,735 live
+  pilot scorings with DeepEval). The score is kept, but all four fields are empty (`null`),
+  because counts above the claims would be invented.
+
+Judges that don't rule on claims leave all four fields empty.
 
 ## Resuming a run
 
