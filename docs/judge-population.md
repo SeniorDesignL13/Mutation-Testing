@@ -57,13 +57,13 @@ compared later.
 | What | Pin | Where it is recorded |
 |---|---|---|
 | DeepEval | 4.2.8 | `uv.lock`; every scoring's `version` in `evaluations.jsonl` |
-| Ragas | 0.4.4 (from MTLJ-108, PR #103; `uv.lock` on `main` still has 0.4.3 until it merges) | the same |
-| Judge model | Llama 3.1 8B Instruct, 4-bit `Q4_K_M`, Ollama tag `llama3.1:8b` | `--model ollama/llama3.1:8b`; each run's `audit.json` and every scoring record Ollama's model digest, the exact weights ([ollama.md](ollama.md#what-a-run-records)) |
+| Ragas | 0.4.4 (MTLJ-108) | the same |
+| Judge model | Llama 3.1 8B Instruct, 4-bit `Q4_K_M`, Ollama tag `llama3.1:8b` | `--model ollama/llama3.1:8b`. Each run's `results.json` records Ollama's model digest, the exact weights, in `run.judge.serving` ([ollama.md](ollama.md#what-a-run-records)), and the response cache keys on it. `audit.json` keeps only a hash of the judge's settings, and `evaluations.jsonl` rows have no digest |
 | Sampling | DeepEval at temperature 0; Ragas at its own 0.01 with 4,096 output tokens | the adapters' settings, hashed into `audit.json` |
 | Ollama context | `OLLAMA_CONTEXT_LENGTH=8192` | the Ollama server's settings ([ollama.md](ollama.md#set-up)) |
 
-The Ollama digest is pinned by the first full-audit run on the lab PCs: every later run must
-report the same digest. A run whose digest differs is on different weights and is a different
+The Ollama digest is pinned by the first full-audit run on the lab PCs: every later run's
+`results.json` must report the same digest. A run whose digest differs is on different weights and is a different
 judge.
 
 The model is part of a judge's identity: `deepeval-faithfulness` on `llama3.1:8b` is a
