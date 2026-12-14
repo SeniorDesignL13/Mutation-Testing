@@ -79,6 +79,34 @@ def _strict_pronoun(sent: Any) -> str | None:
     return None
 
 
+def _definite_subject(sent: Any) -> str | None:
+    """The sentence's subject when it's a common noun with "the", like "The chance", or None.
+
+    "The chance of precipitation is 60%." means the chance on the day the sentence before
+    names. A proper name ("The Louvre") stands on its own and isn't counted.
+    """
+    for token in sent:
+        if (
+            token.dep_ in {"nsubj", "nsubjpass"}
+            and token.head == sent.root
+            and token.pos_ == "NOUN"
+            and any(child.dep_ == "det" and child.lower_ == "the" for child in token.children)
+        ):
+            return sent.doc[token.left_edge.i : token.i + 1].text
+    return None
+
+
+def _strict_reasons(sentence: SentenceSafety, sent: Any) -> tuple[str, ...]:
+    """The safety check's reasons, or the operator's stricter ones when it found none."""
+    if sentence.reasons:
+        return sentence.reasons
+    if (pronoun := _strict_pronoun(sent)) is not None:
+        return (f"pronoun '{pronoun}' (strict)",)
+    if (subject := _definite_subject(sent)) is not None:
+        return (f"definite subject '{subject}'",)
+    return ()
+
+
 def _has_verb(sent: Any) -> bool:
     return any(token.pos_ in {"VERB", "AUX"} for token in sent)
 
@@ -133,7 +161,7 @@ class SentenceReorderingOperator(MutationOperator):
             "and fragments stay in place. round(intensity * n) of the n movable sentences are "
             "reordered, each to another's slot."
         ),
-        version=1,
+        version=2,
         parameters=[
             ParameterSpec(
                 name="fraction_reordered",
@@ -173,13 +201,7 @@ class SentenceReorderingOperator(MutationOperator):
         # The safety check's references, plus every third-person pronoun it let through.
         strict = ReorderSafety(
             tuple(
-                SentenceSafety(
-                    sentence.index,
-                    sentence.text,
-                    sentence.reasons
-                    if sentence.reasons or (pronoun := _strict_pronoun(sent)) is None
-                    else (f"pronoun '{pronoun}' (strict)",),
-                )
+                SentenceSafety(sentence.index, sentence.text, _strict_reasons(sentence, sent))
                 for sentence, sent in zip(safety.sentences, sents, strict=True)
             )
         )
@@ -188,7 +210,11 @@ class SentenceReorderingOperator(MutationOperator):
         kept: dict[int, str] = {}
         movable_by_safety = set(strict.movable)
         for sentence, sent, (start, _) in zip(strict.sentences, sents, spans, strict=True):
-            if steps:
+            if sentence.index == 0:
+                # It usually introduces the rest ("Feather colors have different meanings."),
+                # and after the sentences it introduces it reads differently.
+                kept[0] = "opening sentence"
+            elif steps:
                 kept[sentence.index] = (
                     "instruction" if _is_imperative(sent) else "answer gives steps"
                 )
