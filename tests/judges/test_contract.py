@@ -343,6 +343,12 @@ def check_verdict_counts(make: Make) -> None:
         assert result.verdict_counts == counts
         assert result.n_claims == n_claims
 
+    # More verdicts than claims: an adapter keeps the score and reports no counts (MTLJ-105).
+    harness.queue.append(RawScore(high))
+    result = score(harness)
+    assert result.raw_score == high
+    assert (result.verdict_counts, result.n_claims) == (None, None)
+
     harness.queue.append(high)
     assert score(harness).verdict_counts is None
 
