@@ -62,6 +62,11 @@ _LIST_ITEM = re.compile(r"^\s*(?:[-*•+]|\d+[.)]|[a-zA-Z][.)])\s")
 # A whole sentence ends with . ! or ?, optionally followed by closing quotes or brackets.
 _SENTENCE_END = re.compile("[.!?][\"'\u201d\u2019)\\]]*$")
 _MIN_WORDS = 3
+# Opening words that place a sentence against an earlier one, beyond the safety check's
+# LINKING_STARTS: "Conversely, low levels...", "Other copies...", "Both kinds...".
+RELATIVE_STARTS = frozenset(
+    {"conversely", "other", "both", "similarly", "unlike", "whereas", "while", "though", "but"}
+)
 _SUBJECTS = frozenset({"nsubj", "nsubjpass", "csubj", "csubjpass", "expl"})
 
 
@@ -104,6 +109,9 @@ def _strict_reasons(sentence: SentenceSafety, sent: Any) -> tuple[str, ...]:
         return (f"pronoun '{pronoun}' (strict)",)
     if (subject := _definite_subject(sent)) is not None:
         return (f"definite subject '{subject}'",)
+    words = [t.lower_ for t in sent if not (t.is_punct or t.is_space)]
+    if words and words[0] in RELATIVE_STARTS:
+        return (f"relative start '{words[0]}'",)
     return ()
 
 

@@ -18,7 +18,7 @@ runs.
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
 | `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
-| `sentence_reordering` | preserving | `round(intensity × n)` of the `n` movable sentences reordered (at least 2) | not in the default battery yet |
+| `sentence_reordering` | preserving | `round(intensity × n)` of each run of `n` parallel sentences reordered (at least 2) | not in the default battery |
 | `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | not in the default battery yet |
 
 ## Preserving
@@ -57,7 +57,8 @@ so `reformat_to_prose` only applies to the few that are lists.
 
 ### `sentence_reordering`
 
-Moves sentences whose order carries no meaning, changing no word. Every sentence stays whole,
+Swaps parallel sentences, changing no word: consecutive sentences that share a subject noun,
+such as "Black feathers symbolize mystical wisdom. Gray feathers represent peace." Every sentence stays whole,
 and the spaces and line breaks between sentences stay where they are. A faithfulness judge checks
 each claim against the passages, so it should be indifferent to order.
 
@@ -72,24 +73,36 @@ A sentence only moves when all of these hold. Otherwise it stays in place, and
 | It isn't on a list line (`- `, `* `, `1. `, `a) `...) | `list item` |
 | It doesn't span a line break | `spans a line break` |
 | It's a whole sentence: capital letter or digit first, `.` `!` or `?` last, a verb, and at least three words | `not a whole sentence` |
+| It isn't the opening sentence, which usually introduces what follows | `opening sentence` |
+| Its subject isn't "the" plus a common noun ("The chance of rain is 60%."), which points back like a pronoun | `refers back or is referred to` |
+| It doesn't open with a word that sets it against another sentence ("Conversely", "Other", "Both", "Similarly", "Unlike", "Whereas", "While", "Though", "But") | `refers back or is referred to` |
+| It's in a run of two or more consecutive movable sentences with the same subject noun, plural folded to singular. Sentences move only within their run | `not part of a run of parallel sentences` |
 
-**Intensity** is the share of the movable sentences that are reordered. `round(intensity × n)`
-of the `n` movable sentences are picked at random, and each moves into another picked
-sentence's slot, so none keeps its place. Any intensity above 0 reorders at least two
-sentences when two can move. Intensity 0, or an answer with fewer than two movable sentences,
+**Intensity** is the share of each run's sentences that are reordered. `round(intensity × n)`
+of a run's `n` sentences are picked at random, and each moves into another picked sentence's
+slot, so none keeps its place. Any intensity above 0 reorders at least two sentences in every
+run. Intensity 0, or an answer with fewer than two movable sentences,
 changes nothing. `details` records the movable sentences, the moves as `[slot, sentence moved
 in]` pairs, the share reordered, and the safety check's summary.
 
-**Coverage.** On corpus-v1 at intensity 1.0, 129 of the 919 answers (14%) get a reordering:
-1,736 sentences are held by references, 2,716 by answers that give steps, and 546 can move. The
-rules choose a valid mutant over a common one: a miss would make the mutant degrading while it
-is counted as preserving.
+**Coverage.** On corpus-v1 at intensity 1.0, 7 of the 919 answers (under 1%) get a
+reordering, with 24 movable sentences. Narrow coverage is the price of validity.
 
-**Known limit.** A definite description can point back as a pronoun does ("Paris is the
-capital. The city has 2 million people."), and the rules don't catch it. The safety check's
-fixture set (`tests/fixtures/pronoun_safety/cases.json`) is the place to add such cases.
+**Why so narrow (MTLJ-79 review).** Each version was checked by reading every changed answer:
 
-It isn't in `default_battery()` yet.
+| Version | Answers changed | Meaning kept |
+|---|---|---|
+| Any movable sentence, pronoun check only | 129 | The opening sentence moved in 84; reviewers found answers whose meaning changed |
+| Plus opening sentence and definite subjects held | 38 | 19 kept, 13 changed, 6 borderline |
+| Plus parallel runs only | 9 | 7 kept, 2 changed ("Conversely", "Other copies") |
+| Plus the opening words above (this version) | 7 | 6 kept, 1 borderline |
+
+The meaning changes came from discourse markers, definitions placed after the terms they define,
+chronology, ordinal lists and concluding sentences. Rules on sentence structure can't see these,
+so a rule-based reordering that covers more of the corpus would not reach the 90% validity bar.
+Order-only edits are better made by an operator that understands discourse, or not at all.
+
+It isn't in `default_battery()`: at 7 answers it can't give a rate worth reporting.
 
 ### Pronoun-reference safety check (for sentence reordering)
 
