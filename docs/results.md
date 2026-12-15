@@ -97,7 +97,7 @@ breaks.
 
 | Field | Meaning |
 |---|---|
-| `judge` | `name`, `model` and `version`. A rate belongs to a judge and its config, so each has its own run. `serving` says how a locally served model ran (`backend`, `model`, `digest`, `quantization`, `parameter_size`; see [ollama.md](ollama.md)): null for a hosted judge, and in files written before runs recorded it |
+| `judge` | `name`, `model` and `version`. A rate belongs to a judge and its config, so each has its own run. `serving` says how a locally served model ran (`backend`, `model`, `digest`, `quantization`, `parameter_size`, `context_length`; see [ollama.md](ollama.md)): null for a hosted judge, and in files written before runs recorded it |
 | `dataset`, `n_records` | Which dataset the records came from, and how many were used |
 | `samples` | N, how many times each text was meant to be scored |
 | `alpha` | The false-detection rate |
