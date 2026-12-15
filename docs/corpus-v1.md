@@ -16,7 +16,8 @@ manifest without pinning a fixed subset in advance.
 
 We evaluated four candidates in MTLJ-40: RAGTruth, HaluEval, HotpotQA, and
 FEVER, on size, licensing, answer structure, and whether the provided context
-genuinely determines faithfulness.
+genuinely determines faithfulness. The full survey is in
+[dataset-selection.md](dataset-selection.md).
 
 **Answer length decided it.** RAGTruth's QA answers run about seven sentences
 with roughly 1,200 characters of context. HaluEval's QA subset is built on
