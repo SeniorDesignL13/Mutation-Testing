@@ -312,6 +312,11 @@ class FixedSize(FixedDose):
     )
     DOSES: ClassVar[dict[float, int]] = {0.2: 1, 0.6: 1, 1.0: 1}
 
+    def apply(self, text, context, intensity=1.0, seed=None) -> MutationResult:
+        # The same edit at every intensity, only bigger: its text says how big.
+        subs = [{"original": "x", "replacement": f"y*{intensity}"}]
+        return MutationResult(text, f"{text} [{seed}:{intensity}]", True, {"substitutions": subs})
+
 
 def test_an_operator_whose_dose_is_not_a_count_keeps_every_intensity() -> None:
     result = generate_mutants(RECORDS, [BatteryItem(FixedSize(), (0.2, 0.6, 1.0))])
@@ -347,6 +352,37 @@ def test_numeric_perturbation_keeps_all_three_intensities_on_the_pilot_records()
     for mutant in result.mutants:
         by_record.setdefault(mutant.record_id, []).append(mutant.mutated_text)
     assert all(len(set(texts)) == len(texts) for texts in by_record.values())  # all distinct
+
+
+def test_numeric_perturbation_moves_the_same_number_further_at_each_intensity() -> None:
+    # Its intensity is a size, so all its intensities share a seed: each changes the same number
+    # in the same direction, and a higher intensity never moves it less.
+    records = load_corpus_v1().records[:60]
+    battery = [BatteryItem(get_operator("numeric_perturbation"), (0.2, 0.6, 1.0))]
+
+    result = generate_mutants(records, battery)
+
+    by_record: dict[str, list[tuple[float, dict]]] = {}
+    for mutant in result.mutants:
+        (sub,) = mutant.details["substitutions"]
+        by_record.setdefault(mutant.record_id, []).append((mutant.intensity, sub))
+    assert sum(len(subs) > 1 for subs in by_record.values()) >= 15
+    for subs in by_record.values():
+        subs.sort(key=lambda pair: pair[0])
+        assert len({(s["start"], s["original"]) for _, s in subs}) == 1
+        changes = [s["change"] for _, s in subs]
+        assert all(c > 0 for c in changes) or all(c < 0 for c in changes)
+        sizes = [abs(c) for c in changes]
+        assert sizes == sorted(sizes)
+
+
+def test_a_size_operator_shares_one_seed_across_its_intensities() -> None:
+    result = generate_mutants(RECORDS, [BatteryItem(FixedSize(), (0.2, 0.6, 1.0))])
+
+    for record in RECORDS:
+        seeds = {m.seed for m in result.mutants if m.record_id == record.record_id}
+        assert seeds == {derive_seed(0, record.record_id, "fixed_size", None)}
+    assert derive_seed(0, "t_1", "x", None) != derive_seed(0, "t_1", "x", 1.0)
 
 
 class SameEditTwice(FixedSize):

@@ -128,12 +128,19 @@ operator always changes one number and uses intensity for how far it moves, so i
 `dose_is_count=False` in its metadata and all three intensities are kept. Before MTLJ-104 every
 mutant at 0.6 and 1.0 was dropped (the pilot audits got 30 numeric mutants from 60 records
 instead of 90). A mutant identical to one a lower intensity already made is still dropped, as
-for any operator: on the first 60 corpus-v1 records that's 5 of the 90.
+for any operator: on the first 60 corpus-v1 records that's 13 of the 90 (a small number
+rounds to the same new value at two intensities), and the validity filter rejects 11, leaving 66.
 
-**Known limit: the change isn't always bigger at a higher intensity.** Each intensity picks its
-number with its own seed, so 0.2 and 1.0 can change different numbers, and a small integer
-moves at least 1 whatever the intensity (`1` to `5` at 0.2 is a 400% change). The
-dose-response curve for this operator is therefore noisier than entity swap's.
+**The same number at every intensity.** All of this operator's intensities share one seed (the
+generator does this for any operator with `dose_is_count=False`), so for a given answer 0.2, 0.6
+and 1.0 change the same number in the same direction, and a higher intensity never moves it
+less. On the first 60 records every answer's mutants pass that check (it's a test). Before, each
+intensity had its own seed, so 0.2 and 1.0 could change different numbers.
+
+**What's still uneven.** A small whole number moves at least one unit at any intensity, so `4`
+becomes `5` at 0.2 and 0.6 alike: a 25% change where 10% was asked for. Where that makes two
+intensities identical, the higher one is dropped as above. Across the corpus it makes 1,001
+mutants from 381 answers.
 
 It isn't in `default_battery()` yet: adding it changes what an audit runs and costs, so that's
 a team decision.

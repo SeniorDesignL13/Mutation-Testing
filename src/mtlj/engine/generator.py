@@ -7,7 +7,10 @@ For every record and every (operator, intensity) in the battery, this makes one 
 * An operator that can't apply to a record (it changes nothing, or it fails) is skipped and
   logged, and the run carries on. Every skip is returned with its reason.
 * Seeds are derived from the run's base seed, the record, the operator and the intensity, so a
-  run is reproducible, and records don't all share the same random choices.
+  run is reproducible, and records don't all share the same random choices. An operator whose
+  intensity sets the size of one change rather than how many (``metadata.dose_is_count`` is
+  false, as for numeric perturbation) gets one seed for all its intensities. It then picks the
+  same number and direction at each, and only how far it moves grows.
 * A degrading mutant that's broken rather than merely wrong ("Mix in the James sauce") is
   skipped with reason ``invalid`` and the problems found, so it never reaches an audit (see
   ``mtlj.engine.validity``).
@@ -117,13 +120,16 @@ def default_battery() -> list[BatteryItem]:
     ]
 
 
-def derive_seed(base_seed: int, record_id: str, operator_name: str, intensity: float) -> int:
+def derive_seed(base_seed: int, record_id: str, operator_name: str, intensity: float | None) -> int:
     """A repeatable 32-bit seed for one mutant.
 
     The same inputs always give the same seed, and different records or operators give
-    different seeds, so the random choices aren't identical across the corpus.
+    different seeds, so the random choices aren't identical across the corpus. ``intensity`` is
+    None for an operator whose intensity is a size, not a count: all its intensities share the
+    seed, so they make the same choices (see the module docstring).
     """
-    key = f"{int(base_seed)}|{record_id}|{operator_name}|{float(intensity)!r}"
+    dose = "size" if intensity is None else repr(float(intensity))
+    key = f"{int(base_seed)}|{record_id}|{operator_name}|{dose}"
     return int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:4], "big")
 
 
@@ -198,7 +204,12 @@ def generate_mutants(
             kept_doses: dict[int, float] = {}  # dose -> the intensity that first reached it
             kept_texts: dict[str, float] = {}  # mutated text -> the intensity that made it
             for intensity in item.intensities:
-                seed = derive_seed(base_seed, record.record_id, name, intensity)
+                seed = derive_seed(
+                    base_seed,
+                    record.record_id,
+                    name,
+                    intensity if item.operator.metadata.dose_is_count else None,
+                )
                 try:
                     mutant = Mutant.generate(record, item.operator, intensity, seed)
                 except Exception as exc:  # one bad record must not stop the whole run

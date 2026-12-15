@@ -49,7 +49,9 @@ class OperatorMetadata:
     ``details["substitutions"]``, grows with intensity (entity swap changes 1 / 3 / 5 claims).
     The generator then keeps only the lowest intensity that reaches each dose. Set it False for
     an operator that always makes the same number of changes and uses intensity for their size
-    (numeric perturbation moves one number further), so every intensity is kept.
+    (numeric perturbation moves one number further), so every intensity is kept. Such an
+    operator also gets the same seed at every intensity, so it changes the same thing each time
+    and only the size of the change grows.
     """
 
     name: str
