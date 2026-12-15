@@ -44,6 +44,12 @@ class OperatorMetadata:
     ``version`` is a whole number from 1 up. Bump it with any change that can alter the
     operator's output for the same input, intensity and seed: it's part of every mutant's id,
     so mutants made by old and new code never share one (see docs/operators.md).
+
+    ``dose_is_count`` says whether a mutant's dose, the number of entries in
+    ``details["substitutions"]``, grows with intensity (entity swap changes 1 / 3 / 5 claims).
+    The generator then keeps only the lowest intensity that reaches each dose. Set it False for
+    an operator that always makes the same number of changes and uses intensity for their size
+    (numeric perturbation moves one number further), so every intensity is kept.
     """
 
     name: str
@@ -52,6 +58,7 @@ class OperatorMetadata:
     description: str
     version: int
     parameters: list[ParameterSpec] = field(default_factory=list)
+    dose_is_count: bool = True
 
     def __post_init__(self) -> None:
         # bool is an int subclass, so True would otherwise pass as version 1.

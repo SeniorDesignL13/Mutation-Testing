@@ -11,9 +11,11 @@ For every record and every (operator, intensity) in the battery, this makes one 
 * A degrading mutant that's broken rather than merely wrong ("Mix in the James sauce") is
   skipped with reason ``invalid`` and the problems found, so it never reaches an audit (see
   ``mtlj.engine.validity``).
-* An operator whose "dose" is countable (entity swap reports its substitutions) can land on the
-  same dose at several intensities. Only the first mutant at each dose is kept, so a higher
-  intensity always means a bigger change. The rest are skipped with reason ``repeated_dose``.
+* An operator whose "dose" is a count (entity swap reports its substitutions, and
+  ``metadata.dose_is_count`` is true) can land on the same dose at several intensities. Only the
+  first mutant at each dose is kept, so a higher intensity always means a bigger change. The
+  rest are skipped with reason ``repeated_dose``. So is a mutant identical to one a lower
+  intensity already made, for any operator.
 * ``write_generation`` also writes ``run.json``, so a run describes how it was made.
   ``read_generation`` reads all of it back, so a stopped run can be resumed from its files.
 """
@@ -142,10 +144,14 @@ def _check_battery(battery: Sequence[BatteryItem]) -> None:
             seen.add((name, float(intensity)))
 
 
-def _dose(mutant: Mutant) -> int | None:
-    """How much a mutant changed, for operators that report it (entity swap lists its
-    substitutions). ``None`` when the operator doesn't, e.g. padding, which is never deduplicated.
+def _dose(mutant: Mutant, operator: MutationOperator) -> int | None:
+    """How much a mutant changed, for operators whose intensity is a count (entity swap lists
+    its substitutions). ``None`` when the operator reports no count, e.g. padding, or when its
+    count doesn't grow with intensity (numeric perturbation always changes one number), so it's
+    never deduplicated.
     """
+    if not operator.metadata.dose_is_count:
+        return None
     substitutions = mutant.details.get("substitutions")
     return len(substitutions) if isinstance(substitutions, (list, tuple)) else None
 
@@ -190,6 +196,7 @@ def generate_mutants(
         for item in battery:
             name = item.operator.metadata.name
             kept_doses: dict[int, float] = {}  # dose -> the intensity that first reached it
+            kept_texts: dict[str, float] = {}  # mutated text -> the intensity that made it
             for intensity in item.intensities:
                 seed = derive_seed(base_seed, record.record_id, name, intensity)
                 try:
@@ -240,7 +247,24 @@ def generate_mutants(
                     )
                     continue
 
-                dose = _dose(mutant)
+                same_text = kept_texts.get(mutant.mutated_text)
+                if drop_repeated_doses and same_text is not None:
+                    # A lower intensity already made this exact edit: scoring it again would
+                    # count one mutant twice.
+                    logger.debug(
+                        "skipped %s on %s at %s: same text as intensity %s",
+                        name,
+                        record.record_id,
+                        intensity,
+                        same_text,
+                    )
+                    why = {"same_text_as_intensity": same_text}
+                    skipped.append(
+                        SkippedMutant(record.record_id, name, intensity, seed, REPEATED_DOSE, why)
+                    )
+                    continue
+
+                dose = _dose(mutant, item.operator)
                 if drop_repeated_doses and dose is not None:
                     if dose in kept_doses:
                         logger.debug(
@@ -260,6 +284,7 @@ def generate_mutants(
                         continue
                     kept_doses[dose] = intensity
 
+                kept_texts[mutant.mutated_text] = intensity
                 mutants.append(mutant)
 
     result = GenerationResult(

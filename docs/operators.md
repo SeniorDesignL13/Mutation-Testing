@@ -120,8 +120,23 @@ are changed, compared by value, so `1,200` in the answer matches `1200` in the c
   `2019-03-04`, `3/4`, `5km`) and numbers written as words. A four-digit number from 1000 to 2099 is read
   as a year.
 
-Each change is recorded in `details["substitutions"]`. It isn't in `default_battery()` yet:
-adding it changes what an audit runs and costs, so that's a separate decision.
+Each change is recorded in `details["substitutions"]`.
+
+**Every intensity is kept.** The generator normally keeps only the lowest intensity that reaches
+a given number of substitutions, so a higher intensity always means a bigger change. This
+operator always changes one number and uses intensity for how far it moves, so it declares
+`dose_is_count=False` in its metadata and all three intensities are kept. Before MTLJ-104 every
+mutant at 0.6 and 1.0 was dropped (the pilot audits got 30 numeric mutants from 60 records
+instead of 90). A mutant identical to one a lower intensity already made is still dropped, as
+for any operator: on the first 60 corpus-v1 records that's 5 of the 90.
+
+**Known limit: the change isn't always bigger at a higher intensity.** Each intensity picks its
+number with its own seed, so 0.2 and 1.0 can change different numbers, and a small integer
+moves at least 1 whatever the intensity (`1` to `5` at 0.2 is a 400% change). The
+dose-response curve for this operator is therefore noisier than entity swap's.
+
+It isn't in `default_battery()` yet: adding it changes what an audit runs and costs, so that's
+a team decision.
 
 ### `negation_insertion`
 

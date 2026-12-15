@@ -136,7 +136,8 @@ rate with a high count is measured on a smaller sample than it looks. `by_intens
 with no mutants.
 
 `repeated_doses` counts mutants dropped because they changed no more than the same record's
-mutant at a lower intensity. Entity swap at 1.0 asks for 5 swaps, but a record with only 2
+mutant at a lower intensity, or made exactly the same edit (`same_text_as_intensity` in
+`skipped.jsonl`). Entity swap at 1.0 asks for 5 swaps, but a record with only 2
 entities gets 2, the same as at 0.6, so its 1.0 mutant is dropped and a higher intensity always
 means a bigger change. Those records are in no denominator at that intensity. A high count
 means the intensity is measured on fewer records, and on different ones (those with more

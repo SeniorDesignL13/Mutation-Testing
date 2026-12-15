@@ -9,6 +9,7 @@ from typing import ClassVar
 import pytest
 
 from mtlj.data.mutants import Mutant
+from mtlj.data.ragtruth import load_corpus_v1
 from mtlj.data.records import DatasetRecord
 from mtlj.engine.generator import (
     INVALID,
@@ -31,6 +32,7 @@ from mtlj.operators.base import (
     OperatorFamily,
     OperatorMetadata,
 )
+from mtlj.operators.registry import get_operator
 
 
 def _record(n: int) -> DatasetRecord:
@@ -295,6 +297,85 @@ def test_repeated_doses_can_be_kept() -> None:
     assert len(result.mutants) == len(RECORDS) * 3
     assert not result.skipped
     assert result.drop_repeated_doses is False
+
+
+class FixedSize(FixedDose):
+    """Always one substitution, like numeric perturbation: intensity sets its size, not a count."""
+
+    metadata = OperatorMetadata(
+        name="fixed_size",
+        family=OperatorFamily.DEGRADING,
+        expected_direction=ExpectedDirection.DECREASE,
+        description="test operator",
+        version=1,
+        dose_is_count=False,
+    )
+    DOSES: ClassVar[dict[float, int]] = {0.2: 1, 0.6: 1, 1.0: 1}
+
+
+def test_an_operator_whose_dose_is_not_a_count_keeps_every_intensity() -> None:
+    result = generate_mutants(RECORDS, [BatteryItem(FixedSize(), (0.2, 0.6, 1.0))])
+
+    assert {(m.record_id, m.intensity) for m in result.mutants} == {
+        (r.record_id, i) for r in RECORDS for i in (0.2, 0.6, 1.0)
+    }
+    assert not result.skipped
+
+
+def test_operators_count_their_dose_unless_they_say_otherwise() -> None:
+    assert get_operator("entity_swap").metadata.dose_is_count
+    assert get_operator("negation_insertion").metadata.dose_is_count
+    assert not get_operator("numeric_perturbation").metadata.dose_is_count
+
+
+def test_numeric_perturbation_keeps_all_three_intensities_on_the_pilot_records() -> None:
+    # The pilot audits: the first 60 corpus-v1 records gave 30 numeric mutants, because every
+    # mutant at 0.6 and 1.0 repeated the dose (one number) of the one at 0.2. 30 records have a
+    # number to change, so 90 are made; the validity filter, added since, rejects some of them.
+    records = load_corpus_v1().records[:60]
+    battery = [BatteryItem(get_operator("numeric_perturbation"), (0.2, 0.6, 1.0))]
+
+    result = generate_mutants(records, battery)
+
+    skipped = result.summary()["skipped_by_reason"]
+    repeats = [s for s in result.skipped if s.reason == REPEATED_DOSE]
+    # Nothing is dropped for repeating a count, only for repeating a lower intensity's exact edit.
+    assert all("same_text_as_intensity" in s.detail for s in repeats)
+    assert len(result.mutants) + skipped.get(INVALID, 0) + len(repeats) == 90
+    assert len(result.mutants) > 60
+    by_record: dict[str, list[str]] = {}
+    for mutant in result.mutants:
+        by_record.setdefault(mutant.record_id, []).append(mutant.mutated_text)
+    assert all(len(set(texts)) == len(texts) for texts in by_record.values())  # all distinct
+
+
+class SameEditTwice(FixedSize):
+    """Makes the same edit at 0.6 and 1.0, as numeric perturbation can on a short answer."""
+
+    metadata = OperatorMetadata(
+        name="same_edit_twice",
+        family=OperatorFamily.DEGRADING,
+        expected_direction=ExpectedDirection.DECREASE,
+        description="test operator",
+        version=1,
+        dose_is_count=False,
+    )
+
+    def apply(self, text, context, intensity=1.0, seed=None) -> MutationResult:
+        edit = "low" if intensity < 0.5 else "high"
+        subs = [{"original": "x", "replacement": edit}]
+        return MutationResult(text, f"{text} [{edit}]", True, {"substitutions": subs})
+
+
+def test_an_edit_a_lower_intensity_already_made_is_skipped() -> None:
+    result = generate_mutants(RECORDS, [BatteryItem(SameEditTwice(), (0.2, 0.6, 1.0))])
+
+    assert {(m.record_id, m.intensity) for m in result.mutants} == {
+        (r.record_id, i) for r in RECORDS for i in (0.2, 0.6)
+    }
+    assert [(s.intensity, s.reason, s.detail) for s in result.skipped] == [
+        (1.0, REPEATED_DOSE, {"same_text_as_intensity": 0.6})
+    ] * len(RECORDS)
 
 
 def test_broken_degrading_mutant_is_rejected_with_its_reason_and_logged(caplog) -> None:
