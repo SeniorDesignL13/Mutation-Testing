@@ -37,12 +37,13 @@ scoring up there, and a scoring it finds costs nothing and takes no time. So:
 A cached scoring's line in `evaluations.jsonl` has `"cached": true` and the latency of the call
 that first made it. `results.json` is the same whether its scores were cached or not.
 
-**What makes a hit.** The key is the judge (its name, model, version, score range and settings,
-so the DeepEval and DeepEval-penalized configs never share a score), the exact question, answer
-and passages, and the sample number. Each of a run's samples of a text is its own entry, so a
-rerun gets back the same 5 samples, not one score 5 times, and the noise floor is unchanged. A run
-with more samples calls the judge only for the new ones. A new judge or library version makes
-new entries. Failed scorings are never cached, so they're tried again next time.
+**What makes a hit.** The key is the judge (its name, model, version, score range and settings, so
+the DeepEval and DeepEval-penalized configs never share a score; for a model served by Ollama, the
+settings include how it's served, see [ollama.md](ollama.md#what-a-run-records)), the exact
+question, answer and passages, and the sample number. Each of a run's samples of a text is its own
+entry, so a rerun gets back the same 5 samples, not one score 5 times, and the noise floor is
+unchanged. A run with more samples calls the judge only for the new ones. A new judge or library
+version makes new entries. Failed scorings are never cached, so they're tried again next time.
 
 **Options.**
 
