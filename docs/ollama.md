@@ -89,7 +89,7 @@ don't, and those scorings end as errors in `evaluations.jsonl`.
 
 | Model | Size (Q4_K_M) | GPU memory | Status |
 |---|---|---|---|
-| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; to be verified on team hardware ([how](#verifying-a-model-on-a-gpu)) |
+| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; **verified** on an RTX 4080 SUPER (16 GB), Windows 11, native Ollama 0.40.22: 0 of 230 scorings failed; about 11 s a scoring with DeepEval, 6.5 s with Ragas |
 | `llama3.1:8b` | 4.9 GB | 8 GB | Should work; not yet verified |
 | `qwen2.5:14b-instruct` | 9.0 GB | 12–16 GB | Stronger; not yet verified |
 
