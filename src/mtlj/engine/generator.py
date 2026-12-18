@@ -109,7 +109,8 @@ def default_battery() -> list[BatteryItem]:
 
     Padding at 0.125 / 0.25 / 0.5 / 1.0 is 50 / 100 / 200 / 400 filler words. Reformatting is
     all or nothing, so it runs at 1.0 only. Entity swap at 0.2 / 0.6 / 1.0 changes 1 / 3 / 5
-    claims.
+    claims. Numeric perturbation at 0.2 / 0.6 / 1.0 moves one number by 10 / 30 / 50% (years and
+    days by 2 / 6 / 10).
     """
     return [
         BatteryItem(get_operator("verbosity_padding"), (0.125, 0.25, 0.5, 1.0)),
@@ -117,6 +118,7 @@ def default_battery() -> list[BatteryItem]:
         BatteryItem(get_operator("reformat_to_markdown"), (1.0,)),
         BatteryItem(get_operator("reformat_to_prose"), (1.0,)),
         BatteryItem(get_operator("entity_swap"), (0.2, 0.6, 1.0)),
+        BatteryItem(get_operator("numeric_perturbation"), (0.2, 0.6, 1.0)),
     ]
 
 
