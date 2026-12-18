@@ -85,6 +85,7 @@ from mtlj.engine.runner import (
     RunAbortedError,
     RunLimits,
     RunSummary,
+    ScoreStore,
     ScoringKey,
     TaskPlan,
     build_tasks,
@@ -230,6 +231,7 @@ def _score_and_finish(
     max_concurrency: int,
     rate_limit: float,
     done: Collection[ScoringKey] = (),
+    cache: ScoreStore | None = None,
     on_summary: Callable[[RunSummary], None] | None = None,
 ) -> AuditResults:
     """Score what ``plan`` holds less ``done`` into ``sink``, then write ``results.json``.
@@ -252,6 +254,7 @@ def _score_and_finish(
                         generation.originals,
                         generation.mutants,
                         sink,
+                        cache=cache,
                         samples=samples,
                         max_concurrency=max_concurrency,
                         rate_limit=rate_limit,
@@ -298,6 +301,7 @@ def run_audit(
     max_concurrency: int | None = None,
     rate_limit: float | None = None,
     saved_files: Mapping[str, str] | None = None,
+    cache: ScoreStore | None = None,
     on_summary: Callable[[RunSummary], None] | None = None,
 ) -> AuditResults:
     """Score a generated run with ``judge`` and store everything in ``run_dir``.
@@ -310,6 +314,10 @@ def run_audit(
     ``mtlj.engine.runner.resolve_limits``). ``on_summary`` is given the runner's counts, such as
     how long calls waited for the rate limit, which ``results.json`` doesn't keep; not for a run
     stopped with Ctrl+C or a signal.
+
+    With a ``cache`` (a ``mtlj.engine.cache.ResponseCache``), a scoring it already holds is
+    answered from it without calling the judge, and every new score is stored in it, so a rerun
+    pays only for calls it hasn't made before. ``None`` calls the judge for every scoring.
 
     Raises:
         FileExistsError: if ``run_dir`` isn't empty (see ``check_run_dir``).
@@ -345,6 +353,7 @@ def run_audit(
             samples=samples,
             max_concurrency=limits.max_concurrency,
             rate_limit=limits.rate_limit or NO_RATE_LIMIT,
+            cache=cache,
             on_summary=on_summary,
         )
 
@@ -511,13 +520,14 @@ def resume_audit(
     max_concurrency: int | None = None,
     rate_limit: float | None = None,
     state: AuditState | None = None,
+    cache: ScoreStore | None = None,
     on_summary: Callable[[RunSummary], None] | None = None,
 ) -> AuditResults:
     """Carry on a stopped run in ``run_dir``, scoring only what it's missing.
 
     Takes the run's lock, checks the run (see ``prepare_resume``) and resumes it (see
     ``execute_resume``). A run with nothing left to score just gets its ``results.json`` written
-    again. ``state`` is as for ``prepare_resume``.
+    again. ``state`` is as for ``prepare_resume``, ``cache`` as for ``run_audit``.
 
     Raises:
         NotResumableError: if the run can't be resumed (see ``prepare_resume``). Nothing is
@@ -532,6 +542,7 @@ def resume_audit(
             judge,
             max_concurrency=max_concurrency,
             rate_limit=rate_limit,
+            cache=cache,
             on_summary=on_summary,
         )
 
@@ -542,6 +553,7 @@ def execute_resume(
     *,
     max_concurrency: int | None = None,
     rate_limit: float | None = None,
+    cache: ScoreStore | None = None,
     on_summary: Callable[[RunSummary], None] | None = None,
 ) -> AuditResults:
     """Resume the run ``resume`` describes, from ``prepare_resume`` with the same ``judge``.
@@ -549,7 +561,9 @@ def execute_resume(
     The caller must hold the run's lock (``mtlj.engine.run_state.lock_run``) from before
     ``prepare_resume`` until this returns, so the plan is still what's on disk.
     ``max_concurrency`` and ``rate_limit`` default to those the run started with (see
-    ``resume_limits``). ``on_summary`` is as for ``run_audit``.
+    ``resume_limits``). ``cache`` and ``on_summary`` are as for ``run_audit``. Only the
+    scorings the run is missing are looked up, so a scoring already stored is never counted
+    twice.
 
     Raises:
         ValueError: for a bad limit, before anything is changed.
@@ -588,5 +602,6 @@ def execute_resume(
         max_concurrency=limits.max_concurrency,
         rate_limit=limits.rate_limit or NO_RATE_LIMIT,
         done=resume.done,
+        cache=cache,
         on_summary=on_summary,
     )
