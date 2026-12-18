@@ -3,6 +3,8 @@ name = "mtlj"
 version = "0.1.0"
 description = "Mutation testing for LLM-as-judge evaluators."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Benjamin Duffaut", email = "ben.duffaut@gmail.com" }
 ]
