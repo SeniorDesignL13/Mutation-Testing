@@ -18,7 +18,7 @@ runs.
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
 | `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
-| `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | not in the default battery yet |
+| `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | 0.2, 0.6, 1.0 |
 
 ## Preserving
 
@@ -142,8 +142,12 @@ becomes `5` at 0.2 and 0.6 alike: a 25% change where 10% was asked for. Where th
 intensities identical, the higher one is dropped as above. Across the corpus it makes 1,001
 mutants from 381 answers.
 
-It isn't in `default_battery()` yet: adding it changes what an audit runs and costs, so that's
-a team decision.
+**In the default battery** at 0.2, 0.6 and 1.0 (MTLJ-104). It's the only degrading operator
+that targets numbers, dates and quantities, which entity swap leaves alone. On corpus v1 it adds
+1,001 mutants to the 6,058 the rest of the battery makes, so an audit with 5 samples makes about
+5,000 more judge calls (about 16% more time and cost). The gold-set replay fixtures
+(`docs/fixtures.md`) were recorded before it joined, so they don't include its mutants until
+they're re-recorded.
 
 ### `negation_insertion`
 
