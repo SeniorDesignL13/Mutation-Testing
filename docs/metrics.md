@@ -185,7 +185,8 @@ What the example shows:
   the mean of the per-mutant Δ_r with a 95% paired t-interval, and that mean divided by σ. Every
   mutant with a Δ_r counts, including those excluded for no headroom.
 - **Why a mutant was missed.** The spike found most misses were "yes" → "borderline" verdict
-  shifts that the score ignores. Record the verdicts separately.
+  shifts that the score ignores. Record the verdicts separately, and
+  read [verdict shift](#verdict-shift-without-score-drop) for how many.
 - **That a judge above chance is good.** Above chance only says the judge catches the operator
   at all: 4 detections of 20 is above chance and a 20% detection rate. Read the rate and its
   interval with it.
@@ -846,3 +847,150 @@ and `fit_operators` fits every operator in a run scored at two or more intensiti
 covers the true onset at the nominal rate on simulated runs, the cases where the judge doesn't
 respond or responds to everything, a step, a plateau the curve can't follow, and the worked
 example above.
+
+## Verdict shift without score drop
+MTLJ-114 · Ethan Goedelman · 2026-12-14 · **Status: Proposed, awaiting team ratification**
+
+A stretch metric for degrading operators, read next to [detection rate](#detection-rate):
+**the share of degrading mutants that detection rate misses, but whose share of "yes" claim
+verdicts still dropped by more than the judge's own run-to-run noise in that share can
+explain.** It counts the mutants whose claims the judge stopped being sure of, without yet
+calling them wrong.
+
+### Why a second metric
+
+DeepEval's default config counts a "borderline" verdict as faithful. A swap that turns a "yes"
+into "borderline" therefore leaves the score where it was, and detection rate calls the mutant
+a miss. The spike found a third of its swaps show up only this way
+([spike](spike-effect-size.md)), and the [pilots](pilot-audits.md) found 43 of 76 original
+scorings at 1.0 hold at least one borderline verdict, so the room to move is real. Every scoring
+already stores its verdict counts ([results.md](results.md#verdict-counts)), but no metric reads
+them. This one does, and only reads them: it never changes detection rate, which stays the
+headline.
+
+### Definition
+
+Computed separately for each judge, judge config and operator, over the mutants detection rate
+can test. Every original and mutant is scored N times, and each scoring has `yes`, `borderline`
+and `no` verdict counts.
+
+```
+y_ri = yes ÷ (yes + borderline + no)    yes share of scoring i of text r
+σ_y  = pooled within-original SD of y   noise floor of the yes share, as σ is for the score
+τ_y  = z · σ_y · √(1/N_o + 1/N_m)       threshold, z = 1.645 (α = 0.05)
+Δy_r = mean(y of original r) − mean(y of its mutant)
+shifted_r   ⇔   Δy_r > τ_y + ε   and   mutant r is not detected by the score
+VS   = shifted mutants ÷ testable mutants
+```
+
+It's detection rate's rule applied to the yes share: same pooled noise floor, same one-sided
+threshold, same ε, same headroom exclusion (mean yes share of the original ≤ τ_y). A mutant
+the score detects is never counted as shifted, so the two metrics don't double count: a
+mutant is caught by the score, shifted, or neither, and `detection rate + VS` is the share the
+two together catch.
+
+- **Yes share, not yes count.** The mutant's claims are extracted again, so its count can fall
+  just because fewer claims were extracted, with no claim becoming unclear. The share of the
+  verdicts that came back is the score's own denominator, so it is comparable between a text
+  and its mutant. It reduces to the yes count whenever the claim count didn't change.
+- **Noise-relative, not "any drop".** Verdicts are noisy too: one original in the gold set
+  goes between 4 and 6 yes verdicts across five runs of the same text. "The mean fell" would
+  fire on about half of all null mutants. τ_y puts the false-shift rate at about α, as for the
+  score.
+- **Reported with it.** The rate and its 95% Wilson interval, shifted ÷ testable, `missed` (the
+  testable mutants the score didn't detect, so shifted ÷ missed reads as "how many of the
+  misses were verdict shifts") and `detected`, excluded counts, σ_y, τ_y and N.
+- **Per operator, per intensity, and overall**, as for detection rate. The overall pools
+  intensities, so its Wilson interval treats mutants that share an original as independent and
+  is too narrow, exactly as for detection rate's.
+
+### Testable mutants
+
+The denominator is every mutant detection rate counts as testable, minus these, which are
+counted by reason:
+
+- **No counts:** a successful scoring of the mutant or its original has no usable verdict
+  counts, so its mean yes share would mix scorings that can't be compared. This is every mutant
+  for a judge that reports no verdicts, and then the metric is null, not 0. It also drops the
+  rare DeepEval scorings with more verdicts than claims (7 of 1,735 in the live pilots), whose
+  counts are stored empty.
+- **No headroom:** the original's mean yes share is ≤ τ_y, so no drop could beat τ_y.
+
+Mutants detection rate excludes (no change, no scores, no headroom on the score) stay excluded
+and aren't counted again. Ragas rules yes or no only, so its borderline count is always 0 and a
+yes that drops turns into a "no", which the score sees. The metric is defined for it, but
+expect it to be close to 0 for that reason.
+
+### Choices behind the definition
+
+**The denominator is all testable mutants, not only the ones the score missed.** That keeps the
+population the same as detection rate's, so the two rates add up and compare across operators
+without the denominator moving with how well the judge does. The reading "of the misses"
+needs only `missed`, which is stored.
+
+**The yes share's own noise floor, not the score's σ.** The two are on different scales and
+move for different reasons. A judge that is steady on the score can still flip a verdict
+between yes and borderline from run to run.
+
+**No binomial test against α.** Detection rate's test says whether a count beats what noise
+alone gives. Here the null is a rate among mutants the score already missed, which isn't α,
+so the same test doesn't apply, and none is made up for it. Read the interval against 0.
+
+**Not counted as a detection.** A shift is a sign the judge is less sure, not that it caught the
+fault. It's reported beside detection rate and never added into it.
+
+### Worked example
+
+Real data: DeepEval `FaithfulnessMetric` on gpt-4o-mini, default config, N = 5, the recorded
+gold-set fixtures (`tests/fixtures/judge/deepeval-faithfulness.jsonl`, 20 records, default
+battery), `entity_swap` at intensity 0.2. The run's noise floors are σ = 0.030 (τ = 0.031) on
+the score and σ_y = 0.082 (τ_y = 0.085) on the yes share. Three swaps are testable at this intensity:
+
+| Record | Score: original → mutant | Detected | Yes share: original → mutant | Δy | Shifted |
+|---|---|---|---|---|---|
+| 13302 | 1.000 → 1.000 | no | 1.000 → 0.467 (6 yes → 2 or 3 yes, rest borderline) | +0.533 | yes |
+| 15204 | 0.857 → 1.000 | no | 0.714 → 0.571 (5 yes → 4 yes, the "no" became borderline) | +0.143 | yes |
+| 17472 | 1.000 → 0.943 | yes | 0.717 → 0.686 | +0.031 | no (detected) |
+
+The score detects 1 of 3, and 2 of the 3 swaps move the claims' verdicts with no drop in the
+score. **VS = 2 / 3 = 67%**, 95% Wilson [21%, 94%], with `missed` = 2, so both misses were shifts.
+
+What the example shows:
+
+- **Record 13302 is the case the ticket is about.** Every claim was "yes" in the original and
+  about half are "borderline" in the swap, and the default score stays at 1.000.
+- **A shift can come with a rising score.** For 15204 the score *rose* (0.857 to 1.000) because
+  a "no" became "borderline", while one "yes" became "borderline". The score sees the better
+  one and the yes share sees the worse one. Both are true of the mutant.
+- **The numbers are small.** Over all intensities, `entity_swap` has 5 testable mutants: 2 detected,
+  2 shifted, 1 neither (0.6 intensity: 0 of 2 shifted). The gold set is a pipeline check, not a
+  study, so the 40% [12%, 77%] is a first reading and the interval is wide.
+
+### What verdict shift doesn't tell you
+
+- **That the judge caught the fault.** It says the judge became less sure of some claims. A
+  judge can do that for a harmless change, so read it against what the operator should do.
+- **Anything for judges that don't rule on claims.** The metric is null for them.
+- **Anything about preserving operators.** They ask the opposite question and have no
+  detection rate to read this against.
+- **Which claim shifted.** It's a per-mutant count of verdicts, not an alignment of claims.
+
+### Decisions
+
+Proposed, awaiting team ratification. The team is asked to decide:
+
+- **Yes share, with a noise-relative threshold,** as defined above, in place of a plain
+  "yes count dropped".
+- **The denominator is all mutants detection rate can test that have counts,** not only the
+  ones the score missed.
+- **Reported beside detection rate, never added into it,** and with no above-chance test.
+- **Stored as an optional `verdict_shift` field** on each degrading result in `results.json`,
+  without a schema-version bump ([results.md](results.md#versioning)).
+
+### Code
+
+`src/mtlj/stats/verdict_shift.py` implements this, reusing detection rate's noise floor,
+threshold and Wilson interval. `src/mtlj/engine/results.py` adds it to each degrading
+operator's `overall` and `by_intensity` results. `tests/stats/test_verdict_shift.py` checks it on
+hand-built counts, and `tests/engine/test_verdict_shift_gold.py` on the recorded gold-set
+fixtures, including the worked example above.
