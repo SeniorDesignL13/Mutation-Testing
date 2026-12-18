@@ -57,6 +57,7 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
+# Why each set is on: docs/CONTRIBUTING.md, "Lint rules".
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
