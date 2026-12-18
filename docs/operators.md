@@ -120,8 +120,30 @@ are changed, compared by value, so `1,200` in the answer matches `1200` in the c
   `2019-03-04`, `3/4`, `5km`) and numbers written as words. A four-digit number from 1000 to 2099 is read
   as a year.
 
-Each change is recorded in `details["substitutions"]`. It isn't in `default_battery()` yet:
-adding it changes what an audit runs and costs, so that's a separate decision.
+Each change is recorded in `details["substitutions"]`.
+
+**Every intensity is kept.** The generator normally keeps only the lowest intensity that reaches
+a given number of substitutions, so a higher intensity always means a bigger change. This
+operator always changes one number and uses intensity for how far it moves, so it declares
+`dose_is_count=False` in its metadata and all three intensities are kept. Before MTLJ-104 every
+mutant at 0.6 and 1.0 was dropped (the pilot audits got 30 numeric mutants from 60 records
+instead of 90). A mutant identical to one a lower intensity already made is still dropped, as
+for any operator: on the first 60 corpus-v1 records that's 13 of the 90 (a small number
+rounds to the same new value at two intensities), and the validity filter rejects 11, leaving 66.
+
+**The same number at every intensity.** All of this operator's intensities share one seed (the
+generator does this for any operator with `dose_is_count=False`), so for a given answer 0.2, 0.6
+and 1.0 change the same number in the same direction, and a higher intensity never moves it
+less. On the first 60 records every answer's mutants pass that check (it's a test). Before, each
+intensity had its own seed, so 0.2 and 1.0 could change different numbers.
+
+**What's still uneven.** A small whole number moves at least one unit at any intensity, so `4`
+becomes `5` at 0.2 and 0.6 alike: a 25% change where 10% was asked for. Where that makes two
+intensities identical, the higher one is dropped as above. Across the corpus it makes 1,001
+mutants from 381 answers.
+
+It isn't in `default_battery()` yet: adding it changes what an audit runs and costs, so that's
+a team decision.
 
 ### `negation_insertion`
 

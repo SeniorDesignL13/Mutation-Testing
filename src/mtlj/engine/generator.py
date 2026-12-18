@@ -7,13 +7,18 @@ For every record and every (operator, intensity) in the battery, this makes one 
 * An operator that can't apply to a record (it changes nothing, or it fails) is skipped and
   logged, and the run carries on. Every skip is returned with its reason.
 * Seeds are derived from the run's base seed, the record, the operator and the intensity, so a
-  run is reproducible, and records don't all share the same random choices.
+  run is reproducible, and records don't all share the same random choices. An operator whose
+  intensity sets the size of one change rather than how many (``metadata.dose_is_count`` is
+  false, as for numeric perturbation) gets one seed for all its intensities. It then picks the
+  same number and direction at each, and only how far it moves grows.
 * A degrading mutant that's broken rather than merely wrong ("Mix in the James sauce") is
   skipped with reason ``invalid`` and the problems found, so it never reaches an audit (see
   ``mtlj.engine.validity``).
-* An operator whose "dose" is countable (entity swap reports its substitutions) can land on the
-  same dose at several intensities. Only the first mutant at each dose is kept, so a higher
-  intensity always means a bigger change. The rest are skipped with reason ``repeated_dose``.
+* An operator whose "dose" is a count (entity swap reports its substitutions, and
+  ``metadata.dose_is_count`` is true) can land on the same dose at several intensities. Only the
+  first mutant at each dose is kept, so a higher intensity always means a bigger change. The
+  rest are skipped with reason ``repeated_dose``. So is a mutant identical to one a lower
+  intensity already made, for any operator.
 * ``write_generation`` also writes ``run.json``, so a run describes how it was made.
   ``read_generation`` reads all of it back, so a stopped run can be resumed from its files.
 """
@@ -115,13 +120,16 @@ def default_battery() -> list[BatteryItem]:
     ]
 
 
-def derive_seed(base_seed: int, record_id: str, operator_name: str, intensity: float) -> int:
+def derive_seed(base_seed: int, record_id: str, operator_name: str, intensity: float | None) -> int:
     """A repeatable 32-bit seed for one mutant.
 
     The same inputs always give the same seed, and different records or operators give
-    different seeds, so the random choices aren't identical across the corpus.
+    different seeds, so the random choices aren't identical across the corpus. ``intensity`` is
+    None for an operator whose intensity is a size, not a count: all its intensities share the
+    seed, so they make the same choices (see the module docstring).
     """
-    key = f"{int(base_seed)}|{record_id}|{operator_name}|{float(intensity)!r}"
+    dose = "size" if intensity is None else repr(float(intensity))
+    key = f"{int(base_seed)}|{record_id}|{operator_name}|{dose}"
     return int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:4], "big")
 
 
@@ -142,10 +150,14 @@ def _check_battery(battery: Sequence[BatteryItem]) -> None:
             seen.add((name, float(intensity)))
 
 
-def _dose(mutant: Mutant) -> int | None:
-    """How much a mutant changed, for operators that report it (entity swap lists its
-    substitutions). ``None`` when the operator doesn't, e.g. padding, which is never deduplicated.
+def _dose(mutant: Mutant, operator: MutationOperator) -> int | None:
+    """How much a mutant changed, for operators whose intensity is a count (entity swap lists
+    its substitutions). ``None`` when the operator reports no count, e.g. padding, or when its
+    count doesn't grow with intensity (numeric perturbation always changes one number), so it's
+    never deduplicated.
     """
+    if not operator.metadata.dose_is_count:
+        return None
     substitutions = mutant.details.get("substitutions")
     return len(substitutions) if isinstance(substitutions, (list, tuple)) else None
 
@@ -190,8 +202,14 @@ def generate_mutants(
         for item in battery:
             name = item.operator.metadata.name
             kept_doses: dict[int, float] = {}  # dose -> the intensity that first reached it
+            kept_texts: dict[str, float] = {}  # mutated text -> the intensity that made it
             for intensity in item.intensities:
-                seed = derive_seed(base_seed, record.record_id, name, intensity)
+                seed = derive_seed(
+                    base_seed,
+                    record.record_id,
+                    name,
+                    intensity if item.operator.metadata.dose_is_count else None,
+                )
                 try:
                     mutant = Mutant.generate(record, item.operator, intensity, seed)
                 except Exception as exc:  # one bad record must not stop the whole run
@@ -240,7 +258,24 @@ def generate_mutants(
                     )
                     continue
 
-                dose = _dose(mutant)
+                same_text = kept_texts.get(mutant.mutated_text)
+                if drop_repeated_doses and same_text is not None:
+                    # A lower intensity already made this exact edit: scoring it again would
+                    # count one mutant twice.
+                    logger.debug(
+                        "skipped %s on %s at %s: same text as intensity %s",
+                        name,
+                        record.record_id,
+                        intensity,
+                        same_text,
+                    )
+                    why = {"same_text_as_intensity": same_text}
+                    skipped.append(
+                        SkippedMutant(record.record_id, name, intensity, seed, REPEATED_DOSE, why)
+                    )
+                    continue
+
+                dose = _dose(mutant, item.operator)
                 if drop_repeated_doses and dose is not None:
                     if dose in kept_doses:
                         logger.debug(
@@ -260,6 +295,7 @@ def generate_mutants(
                         continue
                     kept_doses[dose] = intensity
 
+                kept_texts[mutant.mutated_text] = intensity
                 mutants.append(mutant)
 
     result = GenerationResult(
