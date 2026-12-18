@@ -3,6 +3,7 @@
 *
 !pyproject.toml
 !uv.lock
+!vendor/spacy-models/*.whl
 !frontend/package.json
 !frontend/package-lock.json
 !docker/start-frontend.sh

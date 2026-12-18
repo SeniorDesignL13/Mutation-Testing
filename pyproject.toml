@@ -49,8 +49,9 @@ dev = [
 required-version = ">=0.12.15"
 
 [tool.uv.sources]
-# spaCy models aren't on PyPI; pin the wheel so it's captured in uv.lock.
-en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+# spaCy models aren't on PyPI, so the wheel is kept in the repo (vendor/spacy-models/README.md).
+# A GitHub release URL here breaks every Dependabot Python update (dependabot-core #16790).
+en-core-web-sm = { path = "vendor/spacy-models/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [tool.ruff]
 line-length = 100
