@@ -5,8 +5,13 @@ context. The rules follow the feasibility study (docs/spike-effect-size.md):
 
 * Only entities that the context actually supports are targeted, so the claim
   genuinely becomes false.
-* The replacement has the same entity type (PERSON, ORG, GPE, DATE) and the same
-  format (a year stays a year, a month stays a month).
+* An entity is swapped only when there is evidence of what it is: a country, a state,
+  a city, a company of a known type, a person's name (``entity_types``), or a date with
+  a year or month in it. spaCy's own labels aren't enough, since it reads "Bake" and
+  "Fahrenheit" as people. Anything without evidence is left alone.
+* The replacement is the same kind of thing (a state for a state, a bank for a bank),
+  taken from the context or, when it has none, from a list of that kind. A date keeps
+  its format (a year stays a year, a month stays a month).
 * The replacement must not appear in any context sentence that mentions the
   original, so another passage cannot support the new value.
 * Exactly one span is changed per targeted claim (sentence), and each distinct
@@ -22,7 +27,9 @@ import logging
 import math
 import random
 import re
+from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 import spacy
 
@@ -34,21 +41,18 @@ from mtlj.operators.base import (
     OperatorMetadata,
     ParameterSpec,
 )
+from mtlj.operators.degrading.entity_types import (
+    COUNTRY,
+    EntityTyper,
+    Typed,
+    full_name_gender,
+    listed_spans,
+    pool,
+)
 
 logger = logging.getLogger(__name__)
 
-ENTITY_LABELS = ("PERSON", "ORG", "GPE", "DATE")
 MAX_SWAPS = 5
-
-# Fallback values, used only when the context holds no usable replacement.
-PLACE_POOL = ["Madrid", "Berlin", "Rome", "Vienna", "Warsaw"]
-FULL_NAME_POOL = ["Daniel Carter", "Maria Lopez", "James Whitfield", "Priya Nair", "Thomas Becker"]
-FIRST_NAME_POOL = ["Daniel", "Maria", "James", "Priya", "Thomas"]
-ORG_POOL = ["Northwind Holdings", "Crestline Group", "Harbor Analytics", "Alder Partners"]
-POOLS = {
-    "GPE": PLACE_POOL,
-    "ORG": ORG_POOL,
-}
 
 MONTHS = [
     "January",
@@ -78,22 +82,65 @@ def _norm(s: str) -> str:
     return " ".join(s.casefold().split())
 
 
-LINKING_WORDS = {"of", "the", "and", "de", "la", "von", "van", "for"}
+# Months by their number of days, so "December 31" never becomes "February 31".
+MONTH_DAYS = dict(zip(MONTHS, (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31), strict=True))
+DAY_RE = re.compile(r"(?<!\d)(\d{1,2})(?!\d)")
+SEASON_RE = re.compile(r"\b(spring|summer|autumn|fall|winter)\b", re.IGNORECASE)
+# What can follow a four-digit number that isn't a year: "1484°C", "1200 BC", "1500%".
+NOT_A_YEAR_RE = re.compile(r"\s*(?:°|%|(?:BCE?|AD|CE|B\.C\.|A\.D\.)(?!\w))")
+LONE_DATE_RE = re.compile(
+    r"\b(?:[Ii]n|[Ss]ince|[Uu]ntil|[Bb]y|[Dd]uring) ("
+    r"1[0-9]{3}|20[0-9]{2}|" + "|".join(MONTHS) + r")\b"
+)
+DECADE_RE = re.compile(r"\b([12][0-9]{2})0s\b")
+# Capitalised words that belong in a date, such as "the Summer of 1969" or "Monday, May 5".
+DATE_WORDS = {
+    *("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+    *("Spring", "Summer", "Fall", "Autumn", "Winter"),
+}
+# A year that has passed isn't moved past this one, so the mutant doesn't name a future year.
+LATEST_YEAR = 2025
 
 
-def _is_proper(ent) -> bool:
-    """True when a PERSON/ORG/GPE span is made of proper nouns.
+def _is_date(span) -> bool:
+    """Whether a span with a year or a month in it really is a date.
 
-    The small spaCy model sometimes labels ordinary words ("Cook", "Not") as
-    names. Requiring proper-noun tags filters most of those out. DATE spans
-    are checked separately.
+    Not a temperature ("1484°C"), a person ("June Whitfield"), a product ("Excel 2003") or a year
+    BC, where a later number is an earlier year.
     """
-    if ent.label_ == "DATE":
-        return True
-    words = [t for t in ent if not t.is_punct]
-    if not any(t.pos_ == "PROPN" for t in words):
+    after = span.doc.text[span.end_char :]
+    if NOT_A_YEAR_RE.match(after) or span.doc.text[: span.start_char].endswith("$"):
         return False
-    return all(t.pos_ == "PROPN" or t.lower_ in LINKING_WORDS for t in words)
+    if MONTH_RE.fullmatch(span.text) and re.match(r"\s[A-Z]", after):
+        return False
+    return all(
+        t.text in MONTHS or t.text in DATE_WORDS for t in span if t.text[:1].isupper() and t.i > 0
+    )
+
+
+def _date_spans(doc) -> list:
+    """Years and months spaCy didn't label: "in 1932" and "in July", but not "in 1500 ml"."""
+    spans = []
+    for match in LONE_DATE_RE.finditer(doc.text):
+        span = doc.char_span(match.start(1), match.end(1), label="DATE")
+        if span is None or any(t.ent_type_ for t in span):
+            continue
+        if span.end < len(doc) and doc[span.end].pos_ in {"NOUN", "PROPN", "SYM", "NUM"}:
+            continue
+        spans.append(span)
+    return spans
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """A span of the answer that may be swapped. ``typed`` is None for a date."""
+
+    text: str
+    start: int
+    end: int
+    label: str
+    sentence: Any
+    typed: Typed | None
 
 
 class EntitySwapOperator(MutationOperator):
@@ -112,7 +159,7 @@ class EntitySwapOperator(MutationOperator):
             "supports with a different entity of the same type, so the answer "
             "contradicts its source. intensity controls how many claims change."
         ),
-        version=1,
+        version=2,
         parameters=[
             ParameterSpec(
                 name="num_swaps",
@@ -142,14 +189,21 @@ class EntitySwapOperator(MutationOperator):
         return re.search(r"(?<!\w)" + re.escape(text) + r"(?!\w)", haystack) is not None
 
     @staticmethod
-    def _context_entities(docs: list) -> dict[str, list[str]]:
-        """Unique proper entities of each label found in the context passages."""
-        found: dict[str, dict[str, str]] = {label: {} for label in ENTITY_LABELS}
+    def _typer(docs: list) -> EntityTyper:
+        """A typer that knows the surnames of the people the context names in full."""
+        names = [ent.text for doc in docs for ent in doc.ents if full_name_gender(ent.text)]
+        return EntityTyper({name.split()[-1] for name in names})
+
+    @staticmethod
+    def _context_entities(docs: list, typer: EntityTyper) -> dict[str, list[str]]:
+        """Unique names of each kind found in the context passages."""
+        found: dict[str, dict[str, str]] = {}
         for doc in docs:
-            for ent in doc.ents:
-                if ent.label_ in found and _is_proper(ent):
-                    found[ent.label_].setdefault(_norm(ent.text), ent.text)
-        return {label: list(ents.values()) for label, ents in found.items()}
+            for ent in [*doc.ents, *listed_spans(doc)]:
+                typed = typer.type(ent)
+                if typed is not None:
+                    found.setdefault(typed.kind, {}).setdefault(_norm(typed.text), typed.text)
+        return {kind: list(names.values()) for kind, names in found.items()}
 
     def _valid(
         self,
@@ -170,6 +224,7 @@ class EntitySwapOperator(MutationOperator):
     def _date_replacement(
         self,
         original: str,
+        sentence: str,
         original_sents: list[str],
         whole_context: str,
         rng: random.Random,
@@ -178,7 +233,15 @@ class EntitySwapOperator(MutationOperator):
         year = YEAR_RE.search(original)
         if year:
             y = int(year.group(1))
-            options = [y + d for d in range(-9, 10) if d != 0 and 1000 <= y + d <= 2099]
+            latest = LATEST_YEAR if y <= LATEST_YEAR else 2099
+            options = [y + d for d in range(-9, 10) if d != 0 and 1000 <= y + d <= latest]
+            # The new year stays on the same side of every other year in the sentence, so "from
+            # 1948 to 1956" can't end before it starts.
+            others = {int(o) for o in YEAR_RE.findall(sentence)} - {y}
+            options = [n for n in options if all((n < o) == (y < o) and n != o for o in others)]
+            # "In the 1950s ... in 1954" stays in the 1950s, or the sentence contradicts itself.
+            if str(y)[:3] in DECADE_RE.findall(sentence):
+                options = [n for n in options if n // 10 == y // 10]
             rng.shuffle(options)
             for new_year in options:
                 candidate = original[: year.start()] + str(new_year) + original[year.end() :]
@@ -188,8 +251,13 @@ class EntitySwapOperator(MutationOperator):
                     return candidate
             return None
         month = MONTH_RE.search(original)
-        if month:
-            options = [m for m in MONTHS if m != month.group(1)]
+        if month and not SEASON_RE.search(sentence):  # "in winter, especially July"
+            days = [int(d) for d in DAY_RE.findall(original)]
+            options = [
+                m
+                for m in MONTHS
+                if m not in sentence and all(d <= MONTH_DAYS[m] for d in days if d <= 31)
+            ]
             rng.shuffle(options)
             for new_month in options:
                 candidate = original[: month.start()] + new_month + original[month.end() :]
@@ -199,37 +267,49 @@ class EntitySwapOperator(MutationOperator):
                     return candidate
         return None
 
-    def _replacement(
+    def _name_replacement(
         self,
-        ent_text: str,
-        label: str,
+        typed: Typed,
         context_entities: dict[str, list[str]],
         original_sents: list[str],
+        sentence: str,
         whole_context: str,
         rng: random.Random,
     ) -> tuple[str, str] | None:
-        """Return (replacement, source) or None when no valid replacement exists."""
-        if label == "DATE":
-            new = self._date_replacement(ent_text, original_sents, whole_context, rng)
-            return (new, "date_shift") if new else None
-
-        n_words = len(ent_text.split())
+        """A name of the same kind, and where it came from: the context, else the kind's list."""
+        listed = pool(typed)
+        sentence = _norm(sentence)
+        # A city before its state must be in that state, and a country must read without "the".
+        fits = set(listed) if typed.region is not None or typed.kind == COUNTRY else None
         from_context = [
-            c for c in context_entities.get(label, []) if self._valid(c, ent_text, original_sents)
+            c
+            for c in context_entities.get(typed.kind, [])
+            if (fits is None or c in fits)
+            and self._valid(c, typed.text, original_sents)
+            and not self._word_in(_norm(c), sentence)
+            # "Donald J. Trump" is "Donald Trump", not somebody else.
+            and (typed.label != "PERSON" or c.split()[-1] != typed.text.split()[-1])
         ]
-        same_length = [c for c in from_context if len(c.split()) == n_words]
-        pool_choice = same_length or from_context
-        if pool_choice:
-            return rng.choice(sorted(pool_choice)), "context"
+        if from_context:
+            return rng.choice(sorted(from_context)), "context"
+        from_list = [
+            p
+            for p in listed
+            if self._valid(p, typed.text, original_sents, whole_context=whole_context)
+        ]
+        return (rng.choice(from_list), "list") if from_list else None
 
-        if label == "PERSON":
-            pool = FULL_NAME_POOL if n_words > 1 else FIRST_NAME_POOL
-        else:
-            pool = POOLS.get(label, [])
-        fallback = [
-            p for p in pool if self._valid(p, ent_text, original_sents, whole_context=whole_context)
-        ]
-        return (rng.choice(fallback), "pool") if fallback else None
+    @staticmethod
+    def _candidate(ent, typer: EntityTyper) -> _Candidate | None:
+        """``ent`` as something to swap, or None when it isn't clear what it is."""
+        if ent.label_ == "DATE" and (YEAR_RE.search(ent.text) or MONTH_RE.search(ent.text)):
+            if not _is_date(ent):
+                return None
+            return _Candidate(ent.text, ent.start_char, ent.end_char, "DATE", ent.sent, None)
+        typed = typer.type(ent)
+        if typed is None:
+            return None
+        return _Candidate(typed.text, typed.start, typed.end, typed.label, ent.sent, typed)
 
     # -- main entry point --------------------------------------------------------
 
@@ -250,26 +330,31 @@ class EntitySwapOperator(MutationOperator):
         sent_index = {s.start_char: i for i, s in enumerate(sentences)}
         context_docs = self._parse_context(context)  # each passage is parsed once per call
         context_sents = self._context_sentences(context_docs)
-        context_entities = self._context_entities(context_docs)
+        typer = self._typer(context_docs)
+        context_entities = self._context_entities(context_docs, typer)
         whole_context = _norm(" ".join(context))
-        skipped = {"no_context_support": 0, "no_valid_replacement": 0, "not_a_proper_noun": 0}
+        skipped = {"no_context_support": 0, "no_valid_replacement": 0, "unknown_type": 0}
 
-        # Candidate entities: right type, and supported by the context.
+        # Candidate entities: of a known kind, and supported by the context.
         candidates = []
-        for ent in doc.ents:
-            if ent.label_ not in ENTITY_LABELS or len(ent.text.strip()) < 3:
+        seen: set[int] = set()
+        for ent in [*doc.ents, *listed_spans(doc), *_date_spans(doc)]:
+            candidate = self._candidate(ent, typer)
+            if candidate is None:
+                skipped["unknown_type"] += 1
                 continue
-            if not _is_proper(ent):
-                skipped["not_a_proper_noun"] += 1
+            if candidate.start in seen:
                 continue
-            if not self._word_in(_norm(ent.text), whole_context):
+            seen.add(candidate.start)
+            if not self._word_in(_norm(candidate.text), whole_context):
                 skipped["no_context_support"] += 1
                 continue
-            candidates.append(ent)
+            candidates.append(candidate)
 
+        answer = _norm(text)
         occurrences = {
-            _norm(e.text): sum(1 for o in doc.ents if _norm(o.text) == _norm(e.text))
-            for e in candidates
+            norm: len(re.findall(r"(?<!\w)" + re.escape(norm) + r"(?!\w)", answer))
+            for norm in {_norm(c.text) for c in candidates}
         }
         rng.shuffle(candidates)
         candidates.sort(key=lambda e: occurrences[_norm(e.text)] > 1)  # once-only first
@@ -280,14 +365,25 @@ class EntitySwapOperator(MutationOperator):
         for ent in candidates:
             if len(chosen) >= wanted:
                 break
-            idx = sent_index.get(ent.sent.start_char, -1)
+            idx = sent_index.get(ent.sentence.start_char, -1)
             norm_ent = _norm(ent.text)
             if idx in used_sentences or norm_ent in used_entities:
                 continue
             original_sents = [s for s in context_sents if self._word_in(norm_ent, s)]
-            found = self._replacement(
-                ent.text, ent.label_, context_entities, original_sents, whole_context, rng
-            )
+            if ent.typed is None:
+                new_date = self._date_replacement(
+                    ent.text, ent.sentence.text, original_sents, whole_context, rng
+                )
+                found = (new_date, "date_shift") if new_date else None
+            else:
+                found = self._name_replacement(
+                    ent.typed,
+                    context_entities,
+                    original_sents,
+                    ent.sentence.text,
+                    whole_context,
+                    rng,
+                )
             if found is None:
                 skipped["no_valid_replacement"] += 1
                 continue
@@ -298,16 +394,17 @@ class EntitySwapOperator(MutationOperator):
                 {
                     "original": ent.text,
                     "replacement": replacement,
-                    "label": ent.label_,
-                    "start": ent.start_char,
-                    "end": ent.end_char,
-                    "claim_sentence": ent.sent.text.strip(),
+                    "label": ent.label,
+                    "kind_of_entity": ent.typed.kind if ent.typed else "date",
+                    "start": ent.start,
+                    "end": ent.end,
+                    "claim_sentence": ent.sentence.text.strip(),
                     "claim_sentence_index": idx,
                     "replacement_source": source,
                     "occurrences_in_answer": occurrences[norm_ent],
                 }
             )
-            logger.debug("entity_swap: %r -> %r (%s)", ent.text, replacement, ent.label_)
+            logger.debug("entity_swap: %r -> %r (%s)", ent.text, replacement, ent.label)
 
         new_text = text
         for sub in sorted(chosen, key=lambda s: s["start"], reverse=True):

@@ -17,7 +17,7 @@ runs.
 | `reformat_to_bullets` | preserving | all or nothing | 1.0 |
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
-| `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
+| `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6 |
 | `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | not in the default battery yet |
 
 ## Preserving
@@ -85,17 +85,53 @@ and known-safe cases it's tested against are in `tests/fixtures/pronoun_safety/c
 ### `entity_swap`
 
 Replaces a named entity (person, organisation, place or date) that the context supports with a
-different one of the same type, so the answer contradicts its source.
+different one of the same kind, so the answer contradicts its source.
 
 | Intensity | Claims changed |
 |---|---|
 | 0.2 | 1 |
 | 0.6 | 3 |
-| 1.0 | 5 |
+| 1.0 | 5 (not in the default battery: hardly any answer has 5 swappable claims) |
 
 These are maximums: an answer with fewer swappable entities gets fewer changes. When two
 intensities end up changing the same number of claims, only the lower one is kept (see
 `generate_mutants`). Intensity 0 changes nothing.
+
+**Only names with evidence are swapped.** spaCy's small model calls "Bake" and "Fahrenheit"
+people and "Delete" a company, so its labels aren't trusted. It proposes a span, and
+`entity_types.py` says what kind of thing it is, or leaves it alone:
+
+| Kind | Evidence | Replaced by |
+|---|---|---|
+| Country, US state, city | On a list, or a city written before its state or country ("Tromso, Norway") | The same kind. A city before its region gets another city of that region |
+| Organisation | On a list of one type (agencies, banks, car makers, ...), or written "University of ..." | The same type |
+| Person | A known first name and a surname, or the surname of somebody the context names in full | Somebody else of the same gender |
+| Date | A year or a month in it | Another year (within 9) or month, in the same format |
+
+- **Replacements** come from the context when it has a name of the same kind, else from that
+  kind's list (`replacement_source` is `context`, `list` or `date_shift`).
+- **Left alone:** verbs, units, menu labels and product names; part of a longer name ("Ford
+  Ranger"); an organisation, city or person describing a noun ("Boston cream pie"); a state or
+  country after its city, since "Austin, Ohio" contradicts itself rather than the source.
+- **Dates stay possible:** no February 31, no reversed "from 1948 to 1956", no future year.
+
+**Few answers qualify.** RAGTruth's questions are mostly recipes and how-to steps, with no name
+or date to change. Of the 875 corpus-v1 records that pass the sanity checks, 90 can be swapped,
+for 112 mutants (90 at 0.2, 22 at 0.6). Version 1 made 400 mutants (0.2 / 0.6 / 1.0) from 295
+records after the validity filter, many of them from words that aren't names. The gold set has
+only 2 mutants, so it can't measure this operator's detection rate.
+
+**Hand check (version 2).** A person read 50 corpus-v1 mutants drawn at random (seed 20261216;
+39 at 0.2, 11 at 0.6) against their sources. 48 of 50 (96%) were clean contradictions: the
+answer reads normally and now disagrees with the passages. The 2 that weren't:
+
+- "the 'sell' section of 'my Craigslist' which comes up when you sign into your eBay account"
+  contradicts itself, because the same brand is named again later in the sentence.
+- "to find someone in France, use a people-search website in Cuba" reads as nonsense rather
+  than a wrong fact.
+
+Advice-style swaps ("Plan your transportation within Canada" for Germany) were counted clean:
+the answer no longer matches what the passages say.
 
 ### `numeric_perturbation`
 
