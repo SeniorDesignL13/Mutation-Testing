@@ -201,6 +201,29 @@ set they catch 10 of the 12 broken entity swaps and keep all the good ones. The 
 and London", and "representation in the Red Coats", which is odd but readable. Preserving
 operators are never checked, since reformatting breaks sentences on purpose.
 
+#### Rejection rate
+
+An operator whose mutants the filter keeps rejecting is making broken text, not wrong facts,
+and its results can't be trusted until someone looks at it. So every run counts, for each
+degrading operator, how many of its mutants were rejected out of all it made that changed the
+text (kept, rejected, or dropped as a repeated dose):
+
+- `mtlj audit run` prints it under the "Planned" line, and the run summary (also
+  `mtlj audit show`) prints it under the operator's detection rate:
+  `rejected as invalid: 62/1191 (5.2%)`.
+- `results.json` stores it as `rejection` on each degrading operator
+  ([results.md](results.md#operators)), and `run.json`'s summary as `rejection_by_operator`.
+- Each operator's count is logged at INFO when the mutants are made.
+
+**Review threshold: 10%.** An operator that rejects more than 10% of at least 20 mutants is
+flagged: the summary adds `above 10%: review this operator` and the log a WARNING. Read a few
+of its rejections in `skipped.jsonl` before trusting its detection rate. On corpus v1 (875
+records, intensities 0.2, 0.6 and 1.0), numeric perturbation rejects 5.2% and negation
+insertion 0%, while entity swap version 1, which swapped words that aren't names, rejected
+26.8% (289 of 1,080). The threshold sits between them. Under 20 mutants nothing is flagged,
+since 3 rejections of 6 in a small test run say little. Both numbers are constants in
+`mtlj.engine.generator` (`REJECTION_REVIEW_THRESHOLD`, `REJECTION_MIN_PRODUCED`).
+
 ## Versions
 
 Every operator declares a `version` in its metadata, a whole number from 1. Each mutant saves

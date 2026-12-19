@@ -15,9 +15,12 @@ from mtlj.engine.generator import (
     INVALID,
     NO_CHANGE,
     OPERATOR_ERROR,
+    REJECTION_MIN_PRODUCED,
     REPEATED_DOSE,
     BatteryItem,
     GenerationResult,
+    RejectionRate,
+    SkippedMutant,
     default_battery,
     derive_seed,
     generate_mutants,
@@ -231,6 +234,10 @@ def test_summary_counts() -> None:
         "skipped": 6,
         "skipped_by_reason": {NO_CHANGE: 6},
         "mutants_by_operator": {"append_seed": 3},
+        "rejection_by_operator": {
+            "never_applies": {"rejected": 0, "produced": 0, "rate": None, "flagged": False},
+            "append_seed": {"rejected": 0, "produced": 3, "rate": 0.0, "flagged": False},
+        },
     }
 
 
@@ -451,6 +458,80 @@ def test_rejected_mutants_are_written_to_skipped_jsonl(tmp_path: Path) -> None:
     assert skipped["reason"] == INVALID
     assert skipped["detail"]["problems"][0]["check"] == "grammar"
     assert (tmp_path / "mutants.jsonl").read_text(encoding="utf-8") == ""
+
+
+def test_rejection_rate_counts_rejected_out_of_everything_that_changed_the_text() -> None:
+    # 0.2 is broken on every record, 1.0 is clean: half of what it made was rejected.
+    result = generate_mutants(RECORDS, [BatteryItem(SwapsParis(), (0.2, 1.0))])
+
+    [rate] = result.rejection_rates().values()
+    assert (rate.operator, rate.rejected, rate.produced) == ("swaps_paris", 3, 6)
+    assert rate.rate == 0.5
+    assert result.summary()["rejection_by_operator"] == {
+        "swaps_paris": {"rejected": 3, "produced": 6, "rate": 0.5, "flagged": False}
+    }
+
+
+def test_repeated_doses_count_as_produced_and_no_change_does_not() -> None:
+    result = GenerationResult(
+        [],
+        [],
+        [
+            SkippedMutant("r0", "op", 0.2, 1, INVALID),
+            SkippedMutant("r0", "op", 0.6, 1, REPEATED_DOSE),
+            SkippedMutant("r1", "op", 0.2, 1, NO_CHANGE),
+            SkippedMutant("r2", "op", 0.2, 1, OPERATOR_ERROR),
+        ],
+        battery={"op": [0.2, 0.6]},
+        families={"op": OperatorFamily.DEGRADING},
+    )
+    assert result.rejection_rates()["op"] == RejectionRate("op", rejected=1, produced=2)
+
+
+def test_preserving_operators_have_no_rejection_rate() -> None:
+    result = generate_mutants(RECORDS, [BatteryItem(PreservingSwapsParis(), (0.2,))])
+    assert result.rejection_rates() == {}
+
+
+def test_a_degrading_operator_with_nothing_rejected_reports_zero() -> None:
+    result = generate_mutants(RECORDS, [BatteryItem(SwapsParis(), (1.0,))])
+    assert result.rejection_rates()["swaps_paris"] == RejectionRate("swaps_paris", 0, 3)
+    assert result.rejection_rates()["swaps_paris"].rate == 0.0
+
+
+def test_nothing_produced_has_no_rate() -> None:
+    assert RejectionRate("op", 0, 0).rate is None
+    assert not RejectionRate("op", 0, 0).flagged
+
+
+@pytest.mark.parametrize(
+    ("rejected", "produced", "flagged"),
+    [
+        (2, 20, False),  # exactly 10% isn't above the threshold
+        (3, 20, True),
+        (10, REJECTION_MIN_PRODUCED - 1, False),  # too few mutants to judge
+        (289, 1080, True),  # entity swap version 1 on corpus v1
+        (62, 1191, False),  # numeric perturbation on corpus v1
+    ],
+)
+def test_an_operator_is_flagged_above_the_threshold(rejected, produced, flagged) -> None:
+    assert RejectionRate("op", rejected, produced).flagged is flagged
+
+
+def test_a_flagged_operator_is_logged_as_a_warning(caplog) -> None:
+    records = [_record(n) for n in range(REJECTION_MIN_PRODUCED)]
+    with caplog.at_level(logging.INFO, logger="mtlj.engine.generator"):
+        generate_mutants(records, [BatteryItem(SwapsParis(), (0.2, 1.0))])
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "swaps_paris: 20 of 40 mutants rejected as invalid (50.0%)" in warning.getMessage()
+    assert "10% review threshold" in warning.getMessage()
+
+
+def test_an_operator_under_the_threshold_is_logged_at_info(caplog) -> None:
+    with caplog.at_level(logging.INFO, logger="mtlj.engine.generator"):
+        generate_mutants(RECORDS, [BatteryItem(SwapsParis(), (1.0,))])
+    assert "swaps_paris: 0 of 3 mutants rejected as invalid" in caplog.text
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 def test_operators_without_a_dose_are_never_deduplicated() -> None:

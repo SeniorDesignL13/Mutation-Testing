@@ -13,7 +13,9 @@ For every record and every (operator, intensity) in the battery, this makes one 
   same number and direction at each, and only how far it moves grows.
 * A degrading mutant that's broken rather than merely wrong ("Mix in the James sauce") is
   skipped with reason ``invalid`` and the problems found, so it never reaches an audit (see
-  ``mtlj.engine.validity``).
+  ``mtlj.engine.validity``). ``rejection_rates`` gives each degrading operator's share of
+  mutants rejected this way, and an operator above ``REJECTION_REVIEW_THRESHOLD`` is logged as
+  a warning, flagged for review (docs/operators.md, "Rejection rate").
 * An operator whose "dose" is a count (entity swap reports its substitutions, and
   ``metadata.dose_is_count`` is true) can land on the same dose at several intensities. Only the
   first mutant at each dose is kept, so a higher intensity always means a bigger change. The
@@ -55,6 +57,14 @@ OPERATOR_ERROR = "operator_error"
 INVALID = "invalid"
 REPEATED_DOSE = "repeated_dose"
 
+# A degrading operator whose validity filter rejects more than this share of its mutants is
+# flagged for review: it's making broken text, not wrong facts (docs/operators.md,
+# "Rejection rate"). On corpus v1, numeric perturbation rejects about 5%; entity swap
+# version 1, which swapped words that aren't names, rejected 27%.
+REJECTION_REVIEW_THRESHOLD = 0.10
+# Fewer mutants than this aren't flagged: 3 rejections of 6 in a small test run say little.
+REJECTION_MIN_PRODUCED = 20
+
 
 @dataclass(frozen=True)
 class BatteryItem:
@@ -74,6 +84,39 @@ class SkippedMutant:
     seed: int
     reason: str
     detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RejectionRate:
+    """How many of one degrading operator's mutants the validity filter rejected.
+
+    ``produced`` counts every mutant it made that changed the text: those kept, those rejected,
+    and those dropped as repeated doses (checked before that drop). ``rate`` is ``rejected``
+    over ``produced``, None when it produced nothing. ``flagged`` is a rate above
+    ``REJECTION_REVIEW_THRESHOLD`` from at least ``REJECTION_MIN_PRODUCED`` mutants.
+    """
+
+    operator: str
+    rejected: int
+    produced: int
+
+    @property
+    def rate(self) -> float | None:
+        return self.rejected / self.produced if self.produced else None
+
+    @property
+    def flagged(self) -> bool:
+        rate = self.rate
+        enough = self.produced >= REJECTION_MIN_PRODUCED
+        return enough and rate is not None and rate > REJECTION_REVIEW_THRESHOLD
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "rejected": self.rejected,
+            "produced": self.produced,
+            "rate": self.rate,
+            "flagged": self.flagged,
+        }
 
 
 @dataclass
@@ -101,7 +144,31 @@ class GenerationResult:
             "skipped": len(self.skipped),
             "skipped_by_reason": dict(Counter(s.reason for s in self.skipped)),
             "mutants_by_operator": dict(Counter(m.operator_name for m in self.mutants)),
+            "rejection_by_operator": {
+                name: rate.as_dict() for name, rate in self.rejection_rates().items()
+            },
         }
+
+    def rejection_rates(self) -> dict[str, RejectionRate]:
+        """Each degrading operator's rejections by the validity filter, in battery order.
+
+        Preserving operators aren't checked (see ``mtlj.engine.validity``), so they're left
+        out. An operator whose family isn't recorded is included if anything of it was rejected.
+        """
+        kept = Counter(m.operator_name for m in self.mutants)
+        skipped = Counter((s.operator_name, s.reason) for s in self.skipped)
+        names = list(self.battery) or sorted(
+            {m.operator_name for m in self.mutants} | {s.operator_name for s in self.skipped}
+        )
+        rates = {}
+        for name in names:
+            family = self.families.get(name)
+            rejected = skipped[(name, INVALID)]
+            if family is OperatorFamily.PRESERVING or (family is None and not rejected):
+                continue
+            produced = kept[name] + rejected + skipped[(name, REPEATED_DOSE)]
+            rates[name] = RejectionRate(name, rejected, produced)
+        return rates
 
 
 def default_battery() -> list[BatteryItem]:
@@ -308,6 +375,24 @@ def generate_mutants(
         families={i.operator.metadata.name: i.operator.metadata.family for i in battery},
     )
     logger.info("generated mutants: %s", result.summary())
+    for rate in result.rejection_rates().values():
+        if rate.flagged:
+            logger.warning(
+                "%s: %d of %d mutants rejected as invalid (%.1f%%), above the %.0f%% review "
+                "threshold. Check the operator before trusting its results.",
+                rate.operator,
+                rate.rejected,
+                rate.produced,
+                100 * (rate.rate or 0),
+                100 * REJECTION_REVIEW_THRESHOLD,
+            )
+        else:
+            logger.info(
+                "%s: %d of %d mutants rejected as invalid",
+                rate.operator,
+                rate.rejected,
+                rate.produced,
+            )
     return result
 
 

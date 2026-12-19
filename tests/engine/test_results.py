@@ -11,6 +11,7 @@ import pytest
 from mtlj.data.mutants import Mutant
 from mtlj.data.records import DatasetRecord
 from mtlj.engine.generator import (
+    INVALID,
     NO_CHANGE,
     OPERATOR_ERROR,
     REPEATED_DOSE,
@@ -260,6 +261,44 @@ def test_operator_crashes_are_counted_and_shown():
     assert operator(results, SWAP).operator_errors == 1
     assert operator(results, PAD).operator_errors == 0
     assert "1 operator errors" in format_summary(results)
+
+
+def test_rejection_rate_is_stored_for_degrading_operators_only():
+    generation, rows = make_run()
+    generation.skipped.append(SkippedMutant("r0", SWAP, 0.2, 1, INVALID))
+
+    results = build(generation, rows)
+
+    rejection = operator(results, SWAP).rejection
+    assert (rejection.rejected, rejection.produced) == (1, 9)  # 8 kept + 1 rejected
+    assert rejection.rate == 1 / 9
+    assert (rejection.threshold, rejection.flagged) == (0.1, False)  # too few to flag
+    assert operator(results, PAD).rejection is None
+    assert "    rejected as invalid: 1/9 (11.1%)\n" in format_summary(results)
+
+
+def test_a_flagged_operator_is_called_out_in_the_summary():
+    generation, rows = make_run()
+    generation.skipped += [SkippedMutant(f"x{i}", SWAP, 0.2, 1, INVALID) for i in range(20)]
+
+    results = build(generation, rows)
+
+    assert operator(results, SWAP).rejection.flagged
+    assert "rejected as invalid: 20/28 (71.4%), above 10%: review this operator" in format_summary(
+        results
+    )
+
+
+def test_files_without_a_rejection_rate_still_load(tmp_path):
+    generation, rows = make_run()
+    results = build(generation, rows)
+    data = json.loads(results.model_dump_json())
+    for entry in data["operators"]:
+        del entry["rejection"]
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    assert all(o.rejection is None for o in read_results(path).operators)
 
 
 def test_binomial_test_is_left_out_when_pooling_intensities():
