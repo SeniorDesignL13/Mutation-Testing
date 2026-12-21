@@ -28,8 +28,11 @@ The command prints how many edits it drew from each (operator, intensity) and sa
 - `sheet.csv`: what reviewers get, one row per edit, blind to operator and intensity. Columns:
   `item_id` (A001, A002, ...), `question`, `passages` (numbered `[1]`, `[2]`, ...), `original_answer`,
   `edited_answer`, `check` (the question to judge), `label`, `notes`. Reviewers fill in `label` with
-  `yes`, `no` or `unsure`. It is UTF-8 with a byte order mark, so Excel and Google Sheets open it
-  correctly. Give each reviewer their own copy.
+  `yes`, `no` or `unsure`. It is UTF-8 with a byte order mark, so Excel and Google Sheets read
+  accented letters correctly. A question, passage or answer that starts with `-`, `+`, `=` or `@`
+  (every bullet-list edit does) gets a `'` in front, or Excel would read it as a formula and show
+  `#NAME?`. Reviewers should ignore a leading `'`: it isn't part of the edit. Give each reviewer
+  their own copy.
 - `key.csv`: what each item is: `item_id`, `mutant_id`, `record_id`, `operator_name`,
   `operator_version`, `operator_family`, `intensity`, `expected_direction`. Keep it from reviewers.
 - `sample.json`: the seed, requested and actual size, `min_per_operator`, the run directory, the

@@ -65,6 +65,8 @@ CHECKS = {
     OperatorFamily.PRESERVING: "Is every claim and its support unchanged?",
 }
 LABELS = ("yes", "no", "unsure")
+# A cell starting with one of these is read as a formula by Excel and Google Sheets.
+FORMULA_STARTS = ("-", "+", "=", "@", "\t", "\r")
 
 Stratum = tuple[str, float]
 
@@ -270,6 +272,14 @@ def format_passages(record: DatasetRecord) -> str:
     return "\n\n".join(f"[{i}] {p.text}" for i, p in enumerate(record.context, start=1))
 
 
+def _as_text(cell: str) -> str:
+    """``cell`` with a ``'`` in front if a spreadsheet would read it as a formula.
+
+    A bullet-list answer starts with "- ", which Excel shows as ``#NAME?``.
+    """
+    return "'" + cell if cell.startswith(FORMULA_STARTS) else cell
+
+
 def _write_csv(path: Path, columns: tuple[str, ...], rows: list[list[object]]) -> None:
     # utf-8-sig so Excel reads UTF-8; newline="" and "\n" so every OS writes the same bytes.
     with path.open("w", encoding="utf-8-sig", newline="") as file:
@@ -302,10 +312,10 @@ def write_sample(sample: Sample, output: Path) -> None:
         [
             [
                 item.item_id,
-                item.record.question,
-                format_passages(item.record),
-                item.mutant.original_text,
-                item.mutant.mutated_text,
+                _as_text(item.record.question),
+                _as_text(format_passages(item.record)),
+                _as_text(item.mutant.original_text),
+                _as_text(item.mutant.mutated_text),
                 CHECKS[item.mutant.operator_family],
                 "",
                 "",

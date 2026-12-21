@@ -249,3 +249,25 @@ def test_cli_reports_a_missing_run(tmp_path: Path) -> None:
         app, ["annotate", "sample", str(tmp_path / "nope"), "--output", str(tmp_path / "o")]
     )
     assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("start", ["- ", "+", "=", "@", "\t", "\r"])
+def test_text_a_spreadsheet_would_read_as_a_formula_is_quoted(
+    run_dir: Path, tmp_path: Path, start: str
+) -> None:
+    sample = sample_run(run_dir, size=10, min_per_operator=1, seed=0)
+    item = sample.items[0]
+    text = f"{start}The phone numbers - all of them."
+    record = item.record.model_copy(update={"question": text})
+    awkward = item.__class__(item.item_id, item.mutant, record)
+    write_sample(type(sample)(**{**sample.__dict__, "items": [awkward]}), tmp_path / "out")
+    row = read_csv(tmp_path / "out" / SHEET_FILE)[0]
+    assert row["question"] == "'" + text
+
+
+def test_no_cell_of_a_real_sample_starts_a_formula(run_dir: Path, tmp_path: Path) -> None:
+    sample = sample_run(run_dir, size=1000, min_per_operator=1)
+    assert any(i.mutant.mutated_text.startswith("-") for i in sample.items)  # bullet lists
+    write_sample(sample, tmp_path / "out")
+    for row in read_csv(tmp_path / "out" / SHEET_FILE):
+        assert not any(cell.startswith(("-", "+", "=", "@")) for cell in row.values())

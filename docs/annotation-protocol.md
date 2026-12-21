@@ -26,6 +26,9 @@ row is one edit:
 | `label` | You fill in: `yes`, `no` or `unsure` |
 | `notes` | You fill in: required for `no` and `unsure`, optional for `yes` |
 
+A `'` at the very start of a cell only stops Excel reading the text as a formula. Ignore it: it
+isn't part of the answer.
+
 The sheet doesn't say which operator made the edit or how strong it was. That is on purpose:
 knowing it would tempt you to label what the operator *meant* to do rather than what it did.
 The answer key (`key.csv`) stays with the study lead until every label is in.
