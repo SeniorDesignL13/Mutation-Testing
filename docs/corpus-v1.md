@@ -16,10 +16,11 @@ manifest without pinning a fixed subset in advance.
 
 We evaluated four candidates in MTLJ-40: RAGTruth, HaluEval, HotpotQA, and
 FEVER, on size, licensing, answer structure, and whether the provided context
-genuinely determines faithfulness.
+genuinely determines faithfulness. The full survey is in
+[dataset-selection.md](dataset-selection.md).
 
-**Answer length decided it.** RAGTruth's QA answers run about seven sentences
-with roughly 1,200 characters of context. HaluEval's QA subset is built on
+**Answer length decided it.** RAGTruth's QA answers run about five sentences
+(median 99 words in corpus-v1) with roughly 1,200 characters of context. HaluEval's QA subset is built on
 HotpotQA, so its answers are short spans with about 320 characters of context.
 That difference is not cosmetic: you cannot pad or reformat a two-word answer.
 Two of our three v1 operators would have had nothing to work with.

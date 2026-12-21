@@ -50,8 +50,11 @@ statements) used about 2000 output tokens across the two LLM calls (estimated wi
 a 1024 limit would risk cutting off the verdicts. Temperature and `max_tokens` are in the judge's
 `cache_settings()`, so the response cache never mixes configurations.
 
-Ragas 0.4.3 doesn't import with the `langchain-community` in `uv.lock` (it imports a module that
-package removed). The adapter works around it; see `src/mtlj/judges/ragas/faithfulness.py`.
+Ragas 0.4.3 didn't import with the `langchain-community` in `uv.lock` (it imported a module that
+package removed), so the adapter used to stub it. Since MTLJ-108 the project requires Ragas 0.4.4,
+which imports cleanly, and the stub is gone. A live scoring on 0.4.4 (record `ragtruth_11868`,
+`gpt-4o-mini`) succeeded: score 1.0, 12 of 12 claims "yes". The comparison below was recorded on
+0.4.3; the metric's prompts and scoring are the same in 0.4.4.
 
 ## Ragas vs DeepEval on the gold set
 

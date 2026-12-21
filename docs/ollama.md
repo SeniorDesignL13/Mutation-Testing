@@ -60,13 +60,20 @@ generated or scored, with the command that fixes it.
   "model": "qwen2.5:7b-instruct",
   "digest": "sha256:<the 64 hex digits Ollama lists>",
   "quantization": "Q4_K_M",
-  "parameter_size": "7.6B"
+  "parameter_size": "7.6B",
+  "context_length": 8192
 }
 ```
 
-The response cache and `audit resume` key on the digest and quantization too. So pulling another
-quantization under the same name never reuses the old one's scores, and a run can't be resumed
-with different weights than it started with. The server's address isn't part of the key, so the
+`context_length` is the context the server runs the model with, in tokens. The server decides
+it (`OLLAMA_CONTEXT_LENGTH`, or a `num_ctx` in the model's Modelfile), so mtlj loads the model
+when the judge is built and reads it from `/api/ps`. An Ollama too old to report it gives `null`
+and a warning: update Ollama, or use `--refresh-cache` after changing the context length.
+
+The response cache and `audit resume` key on the digest, quantization and context length too. So
+pulling another quantization under the same name, or changing `OLLAMA_CONTEXT_LENGTH`, never
+reuses the old scores, and a run can't be resumed with different weights or a different context
+than it started with. The server's address isn't part of the key, so the
 same weights on a teammate's machine share a cache.
 
 ## Limits
@@ -89,7 +96,7 @@ don't, and those scorings end as errors in `evaluations.jsonl`.
 
 | Model | Size (Q4_K_M) | GPU memory | Status |
 |---|---|---|---|
-| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; to be verified on team hardware ([how](#verifying-a-model-on-a-gpu)) |
+| `qwen2.5:7b-instruct` | 4.7 GB | 8 GB | Suggested default; **verified** on an RTX 4080 SUPER (16 GB), Windows 11, native Ollama 0.40.22: 0 of 230 scorings failed; about 11 s a scoring with DeepEval, 6.5 s with Ragas |
 | `llama3.1:8b` | 4.9 GB | 8 GB | Should work; not yet verified |
 | `qwen2.5:14b-instruct` | 9.0 GB | 12–16 GB | Stronger; not yet verified |
 
