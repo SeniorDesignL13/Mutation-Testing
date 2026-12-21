@@ -243,6 +243,12 @@ runs the automatic checks, and the dotfiles configure tools.
 - **[How to develop](docs/DEVELOPER.md)**: running Python on your machine, how-tos, fixing problems
 - **[Rules for contributing](docs/CONTRIBUTING.md)**: how Jira and GitHub work together, Git step by step, pull requests, code style
 
+## License
+
+The code is released under the [MIT License](LICENSE). The corpus in `corpus/v1/` is drawn from
+[RAGTruth](https://github.com/ParticleMedia/RAGTruth) (MIT), and its passages keep the terms of
+the sources RAGTruth took them from (see [corpus-v1.md](docs/corpus-v1.md)).
+
 ## Tech stack
 
 Python 3.12 (uv, FastAPI, SQLAlchemy, Alembic, Typer, spaCy, NLTK,
