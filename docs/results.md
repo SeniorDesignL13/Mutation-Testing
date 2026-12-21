@@ -139,7 +139,7 @@ breaks.
 
 | Field | Meaning |
 |---|---|
-| `judge` | `name`, `model` and `version`. A rate belongs to a judge and its config, so each has its own run. `serving` says how a locally served model ran (`backend`, `model`, `digest`, `quantization`, `parameter_size`; see [ollama.md](ollama.md)): null for a hosted judge, and in files written before runs recorded it |
+| `judge` | `name`, `model` and `version`. A rate belongs to a judge and its config, so each has its own run. `serving` says how a locally served model ran (`backend`, `model`, `digest`, `quantization`, `parameter_size`, `context_length`; see [ollama.md](ollama.md)): null for a hosted judge, and in files written before runs recorded it |
 | `dataset`, `n_records` | Which dataset the records came from, and how many were used |
 | `samples` | N, how many times each text was meant to be scored |
 | `alpha` | The false-detection rate |
@@ -171,14 +171,15 @@ every time, so a run of just those flags a padded answer for one lower score in 
 ### `operators`
 
 One entry per operator, sorted by name: `operator`, `family`, `operator_errors`,
-`repeated_doses`, `overall`, `by_intensity` and `dose_response`. `operator_errors` counts
-mutants the operator crashed on, which are in no rate's denominator and no `excluded` count. A
-rate with a high count is measured on a smaller sample than it looks. `by_intensity` lists
-`{"intensity", "repeated_doses", "result"}` for each intensity in the battery, including ones
-with no mutants.
+`repeated_doses`, `overall`, `by_intensity`, `dose_response` and `rejection`. `operator_errors`
+counts mutants the operator crashed on, which are in no rate's denominator and no `excluded`
+count. A rate with a high count is measured on a smaller sample than it looks. `by_intensity`
+lists `{"intensity", "repeated_doses", "result"}` for each intensity in the battery, including
+ones with no mutants.
 
 `repeated_doses` counts mutants dropped because they changed no more than the same record's
-mutant at a lower intensity. Entity swap at 1.0 asks for 5 swaps, but a record with only 2
+mutant at a lower intensity, or made exactly the same edit (`same_text_as_intensity` in
+`skipped.jsonl`). Entity swap at 1.0 asks for 5 swaps, but a record with only 2
 entities gets 2, the same as at 0.6, so its 1.0 mutant is dropped and a higher intensity always
 means a bigger change. Those records are in no denominator at that intensity. A high count
 means the intensity is measured on fewer records, and on different ones (those with more
@@ -224,6 +225,14 @@ when pooled, in a simulation with 20 records, 4 intensities and N = 5.
 ([metrics.md](metrics.md#dose-response-curve)). It's null unless two or more intensities above 0
 have a testable mutant, so it's null for the reformatting operators, which run at 1.0 only.
 Intensity 0 changes nothing and isn't fitted.
+
+`rejection` is how many of a degrading operator's mutants the validity filter rejected
+([operators.md](operators.md#rejection-rate)): `rejected`, `produced` (every mutant that changed
+the text, kept, rejected or dropped as a repeated dose), `rate` (`rejected` ÷ `produced`, null
+when nothing was produced), `threshold` (0.1) and `flagged` (a rate above the threshold from at
+least 20 mutants: review the operator before trusting its rates). It's null for preserving
+operators, which aren't checked, and in files written before it existed, so it needed no schema
+bump.
 
 | Field | Meaning |
 |---|---|

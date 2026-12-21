@@ -378,6 +378,10 @@ def audit_run(
         f"{samples} scorings each: {scorings} scorings with {chosen.name} ({chosen.model}), "
         f"{describe_limits(limits)}."
     )
+    from mtlj.engine.results import rejection_line
+
+    for name, rejection in generation.rejection_rates().items():
+        typer.echo(f"  {name}: {rejection_line(rejection)}")
     if scorings > CONFIRM_ABOVE_SCORINGS and not yes:
         typer.confirm("Judges bill per call. Continue?", abort=True)
 

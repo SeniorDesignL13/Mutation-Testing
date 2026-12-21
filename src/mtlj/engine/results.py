@@ -36,7 +36,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from mtlj.engine.generator import NO_CHANGE, OPERATOR_ERROR, REPEATED_DOSE, GenerationResult
+from mtlj.engine.generator import (
+    NO_CHANGE,
+    OPERATOR_ERROR,
+    REJECTION_REVIEW_THRESHOLD,
+    REPEATED_DOSE,
+    GenerationResult,
+    RejectionRate,
+)
 from mtlj.engine.runner import (
     OK,
     ORIGINAL,
@@ -99,8 +106,9 @@ class JudgeInfo(_Model):
     model: str
     version: str
     # How a locally served model ran (Judge.serving): backend, model, digest, quantization,
-    # parameter_size. None for a hosted judge, and in files written before runs recorded it.
-    serving: dict[str, str | None] | None = None
+    # parameter_size, context_length. None for a hosted judge, and in files written before runs
+    # recorded it; context_length is missing from files written before MTLJ-117.
+    serving: dict[str, str | int | None] | None = None
 
 
 class Scorings(_Model):
@@ -265,13 +273,32 @@ class DoseResponseResult(_Model):
     points: list[DosePointResult]
 
 
+class RejectionResult(_Model):
+    """How many of a degrading operator's mutants the validity filter rejected
+    (``mtlj.engine.generator.RejectionRate``).
+
+    ``produced`` counts every mutant that changed the text, kept, rejected or dropped as a
+    repeated dose. ``rate`` is ``rejected`` over ``produced``, None when nothing was produced.
+    ``flagged`` is a rate above ``threshold`` from at least 20 mutants: review the operator
+    before trusting its results.
+    """
+
+    rejected: int
+    produced: int
+    rate: float | None
+    threshold: float
+    flagged: bool
+
+
 class OperatorResult(_Model):
     """One operator's result, pooled across its intensities and at each one.
 
     ``operator_errors`` counts mutants the operator crashed on, and ``repeated_doses`` the
     mutants dropped as repeated doses across all its intensities (see ``IntensityResult``).
     Neither is in any rate's denominator. ``dose_response`` is None unless two or more
-    intensities above 0 have a testable mutant.
+    intensities above 0 have a testable mutant. ``rejection`` is the validity filter's rejection
+    rate: None for a preserving operator, which isn't checked, and in files written before it
+    existed.
     """
 
     operator: str
@@ -281,6 +308,7 @@ class OperatorResult(_Model):
     overall: DetectionResult | SpuriousResult
     by_intensity: list[IntensityResult]
     dose_response: DoseResponseResult | None
+    rejection: RejectionResult | None = None
 
 
 class CorrectionInfo(_Model):
@@ -438,6 +466,18 @@ def _group_mutants(
     return groups
 
 
+def _rejection(rate: RejectionRate | None) -> RejectionResult | None:
+    if rate is None:
+        return None
+    return RejectionResult(
+        rejected=rate.rejected,
+        produced=rate.produced,
+        rate=rate.rate,
+        threshold=REJECTION_REVIEW_THRESHOLD,
+        flagged=rate.flagged,
+    )
+
+
 def _operator_results(
     generation: GenerationResult,
     originals: dict[str, list[float]],
@@ -447,6 +487,7 @@ def _operator_results(
     groups = _group_mutants(generation, scores)
     families = operator_families(generation)
     crashes = Counter(s.operator_name for s in generation.skipped if s.reason == OPERATOR_ERROR)
+    rejections = generation.rejection_rates()
     repeated = Counter(
         (s.operator_name, s.intensity) for s in generation.skipped if s.reason == REPEATED_DOSE
     )
@@ -492,6 +533,7 @@ def _operator_results(
                     for intensity in intensities
                 ],
                 dose_response=_dose_response(curves.get(operator)),
+                rejection=_rejection(rejections.get(operator)),
             )
         )
     info = CorrectionInfo(method=correction.method, q=correction.q, n_tests=correction.n_tests)
@@ -690,6 +732,16 @@ def _dose_line(curve: DoseResponseResult) -> str:
     return line
 
 
+def rejection_line(rejection: RejectionResult | RejectionRate) -> str:
+    """One operator's validity-filter rejections, flagged when above the review threshold."""
+    line = f"rejected as invalid: {rejection.rejected}/{rejection.produced}"
+    if rejection.rate is not None:
+        line += f" ({rejection.rate:.1%})"
+    if rejection.flagged:
+        line += f", above {REJECTION_REVIEW_THRESHOLD:.0%}: review this operator"
+    return line
+
+
 def format_summary(results: AuditResults) -> str:
     """A run's results as text for the terminal."""
     run = results.run
@@ -699,6 +751,9 @@ def format_summary(results: AuditResults) -> str:
     if judge.serving:
         details = [judge.serving.get(key) for key in ("quantization", "parameter_size")]
         backend = judge.serving.get("backend", "locally")
+        context = judge.serving.get("context_length")
+        if context:
+            details.append(f"{context}-token context")
         served = f", served by {backend}" + "".join(f", {d}" for d in details if d)
     lines = [
         f"Judge: {judge.name} ({judge.model}, version {judge.version}{served})",
@@ -732,6 +787,8 @@ def format_summary(results: AuditResults) -> str:
             suffix = crashed if operator.operator_errors else ""
             suffix += _repeated(operator.repeated_doses)
             lines.append("  " + _rate_line(operator.operator, operator.overall) + suffix)
+            if operator.rejection is not None:
+                lines.append("    " + rejection_line(operator.rejection))
             lines += [
                 "    "
                 + _rate_line(f"intensity {i.intensity:g}", i.result)
