@@ -60,7 +60,7 @@ compared later.
 | Ragas | 0.4.4 (MTLJ-108) | the same |
 | Judge model | Llama 3.1 8B Instruct, 4-bit `Q4_K_M`, Ollama tag `llama3.1:8b` | `--model ollama/llama3.1:8b`. Each run's `results.json` records Ollama's model digest, the exact weights, in `run.judge.serving` ([ollama.md](ollama.md#what-a-run-records)), and the response cache keys on it. `audit.json` keeps only a hash of the judge's settings, and `evaluations.jsonl` rows have no digest |
 | Sampling | DeepEval at temperature 0; Ragas at its own 0.01 with 4,096 output tokens | the adapters' settings, hashed into `audit.json` |
-| Ollama context | `OLLAMA_CONTEXT_LENGTH=8192` | the Ollama server's settings ([ollama.md](ollama.md#set-up)) |
+| Ollama context | `OLLAMA_CONTEXT_LENGTH=8192` | set on the Ollama server ([ollama.md](ollama.md#set-up)). Each run's `results.json` records the length the model ran with, as `context_length` in `run.judge.serving` |
 
 The Ollama digest is pinned by the first full-audit run on the lab PCs: every later run's
 `results.json` must report the same digest. A run whose digest differs is on different weights and is a different
