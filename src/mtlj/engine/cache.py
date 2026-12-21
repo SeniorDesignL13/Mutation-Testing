@@ -9,7 +9,8 @@ judge, and stores every new score it gets.
 
 * the judge: its class, ``name``, ``model``, ``version``, ``score_range``,
   ``higher_is_better`` and ``cache_settings()`` (``mtlj.judges.base``, "Caching"), so two
-  configs of a judge never share a score;
+  configs of a judge never share a score. For a model served by Ollama, the settings hold how
+  it's served: the weights' digest and quantization, and the context length (MTLJ-117);
 * the call: the exact ``input``, ``output`` and ``context`` the judge would be given;
 * the sample index.
 

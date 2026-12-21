@@ -137,6 +137,8 @@ class NumericPerturbationOperator(MutationOperator):
             "the context states to a value the context doesn't, keeping its format and units. "
             "intensity controls how far the number moves."
         ),
+        # Always one number: intensity sets how far it moves, not how many change.
+        dose_is_count=False,
         version=1,
         parameters=[
             ParameterSpec(
