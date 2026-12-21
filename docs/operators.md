@@ -14,11 +14,11 @@ runs.
 | Operator | Family | Intensity means | Default levels |
 |---|---|---|---|
 | `verbosity_padding` | preserving | `round(intensity × 400)` filler words | 0.125, 0.25, 0.5, 1.0 |
+| `sentence_reordering` | preserving | `round(intensity × n)` of each run of `n` parallel sentences reordered (at least 2) | not in the default battery |
 | `reformat_to_bullets` | preserving | all or nothing | 1.0 |
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
 | `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
-| `sentence_reordering` | preserving | `round(intensity × n)` of each run of `n` parallel sentences reordered (at least 2) | not in the default battery |
 | `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | 0.2, 0.6, 1.0 |
 
 ## Preserving
