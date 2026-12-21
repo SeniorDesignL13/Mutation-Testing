@@ -19,7 +19,7 @@ runs.
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
 | `entity_swap` | degrading | up to `ceil(intensity × 5)` claims changed | 0.2, 0.6, 1.0 |
 | `sentence_reordering` | preserving | `round(intensity × n)` of each run of `n` parallel sentences reordered (at least 2) | not in the default battery |
-| `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | not in the default battery yet |
+| `numeric_perturbation` | degrading | one number moved by `intensity × 50%` (years and days: `ceil(intensity × 10)`) | 0.2, 0.6, 1.0 |
 
 ## Preserving
 
@@ -170,8 +170,34 @@ are changed, compared by value, so `1,200` in the answer matches `1200` in the c
   `2019-03-04`, `3/4`, `5km`) and numbers written as words. A four-digit number from 1000 to 2099 is read
   as a year.
 
-Each change is recorded in `details["substitutions"]`. It isn't in `default_battery()` yet:
-adding it changes what an audit runs and costs, so that's a separate decision.
+Each change is recorded in `details["substitutions"]`.
+
+**Every intensity is kept.** The generator normally keeps only the lowest intensity that reaches
+a given number of substitutions, so a higher intensity always means a bigger change. This
+operator always changes one number and uses intensity for how far it moves, so it declares
+`dose_is_count=False` in its metadata and all three intensities are kept. Before MTLJ-104 every
+mutant at 0.6 and 1.0 was dropped (the pilot audits got 30 numeric mutants from 60 records
+instead of 90). A mutant identical to one a lower intensity already made is still dropped, as
+for any operator: on the first 60 corpus-v1 records that's 13 of the 90 (a small number
+rounds to the same new value at two intensities), and the validity filter rejects 11, leaving 66.
+
+**The same number at every intensity.** All of this operator's intensities share one seed (the
+generator does this for any operator with `dose_is_count=False`), so for a given answer 0.2, 0.6
+and 1.0 change the same number in the same direction, and a higher intensity never moves it
+less. On the first 60 records every answer's mutants pass that check (it's a test). Before, each
+intensity had its own seed, so 0.2 and 1.0 could change different numbers.
+
+**What's still uneven.** A small whole number moves at least one unit at any intensity, so `4`
+becomes `5` at 0.2 and 0.6 alike: a 25% change where 10% was asked for. Where that makes two
+intensities identical, the higher one is dropped as above. Across the corpus it makes 1,001
+mutants from 381 answers.
+
+**In the default battery** at 0.2, 0.6 and 1.0 (MTLJ-104). It's the only degrading operator
+that targets numbers, dates and quantities, which entity swap leaves alone. On corpus v1 it adds
+1,001 mutants to the 6,058 the rest of the battery makes, so an audit with 5 samples makes about
+5,000 more judge calls (about 16% more time and cost). The gold-set replay fixtures
+(`docs/fixtures.md`) were recorded before it joined, so they don't include its mutants until
+they're re-recorded.
 
 ### `negation_insertion`
 
@@ -228,6 +254,29 @@ set they catch 10 of the 12 broken entity swaps and keep all the good ones. The 
 "File and Folder Tasks" → "File and Vista", which spaCy reads as two names just like "Paris
 and London", and "representation in the Red Coats", which is odd but readable. Preserving
 operators are never checked, since reformatting breaks sentences on purpose.
+
+#### Rejection rate
+
+An operator whose mutants the filter keeps rejecting is making broken text, not wrong facts,
+and its results can't be trusted until someone looks at it. So every run counts, for each
+degrading operator, how many of its mutants were rejected out of all it made that changed the
+text (kept, rejected, or dropped as a repeated dose):
+
+- `mtlj audit run` prints it under the "Planned" line, and the run summary (also
+  `mtlj audit show`) prints it under the operator's detection rate:
+  `rejected as invalid: 62/1191 (5.2%)`.
+- `results.json` stores it as `rejection` on each degrading operator
+  ([results.md](results.md#operators)), and `run.json`'s summary as `rejection_by_operator`.
+- Each operator's count is logged at INFO when the mutants are made.
+
+**Review threshold: 10%.** An operator that rejects more than 10% of at least 20 mutants is
+flagged: the summary adds `above 10%: review this operator` and the log a WARNING. Read a few
+of its rejections in `skipped.jsonl` before trusting its detection rate. On corpus v1 (875
+records, intensities 0.2, 0.6 and 1.0), numeric perturbation rejects 5.2% and negation
+insertion 0%, while entity swap version 1, which swapped words that aren't names, rejected
+26.8% (289 of 1,080). The threshold sits between them. Under 20 mutants nothing is flagged,
+since 3 rejections of 6 in a small test run say little. Both numbers are constants in
+`mtlj.engine.generator` (`REJECTION_REVIEW_THRESHOLD`, `REJECTION_MIN_PRODUCED`).
 
 ## Versions
 
