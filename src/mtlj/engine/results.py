@@ -99,8 +99,9 @@ class JudgeInfo(_Model):
     model: str
     version: str
     # How a locally served model ran (Judge.serving): backend, model, digest, quantization,
-    # parameter_size. None for a hosted judge, and in files written before runs recorded it.
-    serving: dict[str, str | None] | None = None
+    # parameter_size, context_length. None for a hosted judge, and in files written before runs
+    # recorded it; context_length is missing from files written before MTLJ-117.
+    serving: dict[str, str | int | None] | None = None
 
 
 class Scorings(_Model):
@@ -699,6 +700,9 @@ def format_summary(results: AuditResults) -> str:
     if judge.serving:
         details = [judge.serving.get(key) for key in ("quantization", "parameter_size")]
         backend = judge.serving.get("backend", "locally")
+        context = judge.serving.get("context_length")
+        if context:
+            details.append(f"{context}-token context")
         served = f", served by {backend}" + "".join(f", {d}" for d in details if d)
     lines = [
         f"Judge: {judge.name} ({judge.model}, version {judge.version}{served})",
