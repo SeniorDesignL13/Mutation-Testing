@@ -886,8 +886,10 @@ VS   = shifted mutants ÷ testable mutants
 It's detection rate's rule applied to the yes share: same pooled noise floor, same one-sided
 threshold, same ε, same headroom exclusion (mean yes share of the original ≤ τ_y). A mutant
 the score detects is never counted as shifted, so the two metrics don't double count: a
-mutant is caught by the score, shifted, or neither, and `detection rate + VS` is the share the
-two together catch.
+mutant is caught by the score, shifted, or neither. The two rates don't simply add up, though:
+verdict shift leaves out mutants without verdict counts or yes-share headroom, so its
+denominator can be smaller than detection rate's. For the share the two together catch, use
+`(detected + shifted) ÷ testable` from the verdict-shift counts, which cover the same mutants.
 
 - **Yes share, not yes count.** The mutant's claims are extracted again, so its count can fall
   just because fewer claims were extracted, with no claim becoming unclear. The share of the
@@ -924,8 +926,9 @@ expect it to be close to 0 for that reason.
 ### Choices behind the definition
 
 **The denominator is all testable mutants, not only the ones the score missed.** That keeps the
-population the same as detection rate's, so the two rates add up and compare across operators
-without the denominator moving with how well the judge does. The reading "of the misses"
+population as close to detection rate's as the verdict counts allow (see
+[Testable mutants](#testable-mutants)), so the rate compares across operators without the
+denominator moving with how well the judge does. The reading "of the misses"
 needs only `missed`, which is stored.
 
 **The yes share's own noise floor, not the score's σ.** The two are on different scales and
@@ -942,8 +945,8 @@ fault. It's reported beside detection rate and never added into it.
 ### Worked example
 
 Real data: DeepEval `FaithfulnessMetric` on gpt-4o-mini, default config, N = 5, the recorded
-gold-set fixtures (`tests/fixtures/judge/deepeval-faithfulness.jsonl`, 20 records, default
-battery), `entity_swap` at intensity 0.2. The run's noise floors are σ = 0.030 (τ = 0.031) on
+gold-set fixtures (`tests/fixtures/judge/deepeval-faithfulness.jsonl`, 20 records, the
+default battery when they were recorded), `entity_swap` at intensity 0.2. The run's noise floors are σ = 0.030 (τ = 0.031) on
 the score and σ_y = 0.082 (τ_y = 0.085) on the yes share. Three swaps are testable at this intensity:
 
 | Record | Score: original → mutant | Detected | Yes share: original → mutant | Δy | Shifted |

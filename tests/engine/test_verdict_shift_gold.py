@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from mtlj.engine.fixtures import FixtureStore, load_inputs
-from mtlj.engine.generator import default_battery, generate_mutants
+from mtlj.engine.generator import GenerationResult
 from mtlj.engine.results import (
     AuditResults,
     DetectionResult,
@@ -22,11 +22,22 @@ from mtlj.engine.results import (
     write_results,
 )
 from mtlj.engine.runner import DEFAULT_SAMPLES, MemorySink, run_judge_sync
+from mtlj.engine.validity import check_mutant
 from mtlj.judges.deepeval.faithfulness import DeepEvalFaithfulnessJudge
+from mtlj.operators.registry import get_operator
 
 FIXTURES_DIR = Path(__file__).parents[1] / "fixtures"
 SCORES = FIXTURES_DIR / "judge" / "deepeval-faithfulness.jsonl"
 GOLD_SET = FIXTURES_DIR / "gold-set"
+# The battery the fixtures were recorded with. It's pinned here, not taken from
+# default_battery(), so changing the default battery or an operator can't break the replay.
+RECORDED_BATTERY = {
+    "verbosity_padding": [0.125, 0.25, 0.5, 1.0],
+    "reformat_to_bullets": [1.0],
+    "reformat_to_markdown": [1.0],
+    "reformat_to_prose": [1.0],
+    "entity_swap": [0.2, 0.6, 1.0],
+}
 
 
 def never_called(input, output, passages):
@@ -36,10 +47,17 @@ def never_called(input, output, passages):
 @pytest.fixture(scope="module")
 def gold_results() -> AuditResults:
     records, mutants = load_inputs(GOLD_SET)
-    # The saved mutants are what was scored; the skipped list isn't saved, so make it again.
-    generation = generate_mutants(records, default_battery(), base_seed=0)
-    saved = {m.mutant_id: m for m in mutants}
-    generation.mutants = [saved[m.mutant_id] for m in generation.mutants]
+    # The saved mutants are what was scored, so they aren't made again with today's operators.
+    # They were recorded before the validity filter existed, so apply it as a run would now. The
+    # skipped ones aren't saved, and no rate here counts them.
+    mutants = [m for m in mutants if not check_mutant(m)]
+    generation = GenerationResult(
+        originals=records,
+        mutants=mutants,
+        skipped=[],
+        battery=RECORDED_BATTERY,
+        families={name: get_operator(name).metadata.family for name in RECORDED_BATTERY},
+    )
 
     store = FixtureStore(SCORES, mode="replay")
     recorded = store.judge
