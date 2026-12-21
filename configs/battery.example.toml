@@ -27,3 +27,8 @@ intensities = [1.0]
 [[operators]]
 name = "entity_swap"
 intensities = [0.2, 0.6]
+
+# One number moved 10 / 30 / 50% (years and days of the month: 2 / 6 / 10).
+[[operators]]
+name = "numeric_perturbation"
+intensities = [0.2, 0.6, 1.0]

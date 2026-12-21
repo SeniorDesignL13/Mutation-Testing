@@ -24,6 +24,21 @@ So don't drag tasks to Under Review or Done yourself, and don't make branches
 by hand. The branch name links everything back to the task, so don't rename it.
 You'll find it on the Jira task, under **Development**.
 
+**Branch names** are the ticket key and its title in lowercase, joined by
+hyphens: `mtlj-104-skip-the-repeated-dose-check-for-operators-whose-intensity-isnt-a-count`.
+Jira makes them this way. A change with no ticket (a typo, a dependency bump)
+gets a short descriptive name with no key, such as `docs-fix-ragas-note`.
+
+**Mention only your own ticket's key** in a PR's title and description. Jira
+moves every ticket whose key appears there, so naming another ticket for context
+("follows MTLJ-63") drags it to Under Review, and to Done when the PR merges.
+Refer to other tickets in words instead ("follows the validity filter").
+
+**Definition of Done.** A task is done when its PR is merged after one approving
+review and a green CI run, it has tests (or the ticket says why not), every item
+on its "Delivered when" list is met, and anything a teammate needs to use it is
+documented. The PR template has this as a checklist.
+
 ## Git step by step
 
 ```bash
@@ -66,6 +81,23 @@ Beyond that:
 7. **No secrets in code.** Keys go in `.env`.
 8. **Use `logging`, not `print`**, except for CLI output.
 9. **Database changes are migrations.** Never edit a merged migration. Add a new one.
+
+### Lint rules
+
+Ruff runs these rule sets (`[tool.ruff.lint]` in `pyproject.toml`):
+
+| Set | What it catches | Why we use it |
+|---|---|---|
+| `E`, `F` | pycodestyle errors, pyflakes (unused imports and names, undefined names) | Real bugs and dead code |
+| `I` | import order | One consistent order, fixed automatically |
+| `N` | PEP 8 naming | Names read the same everywhere |
+| `UP` | outdated syntax (`List`, `Optional`) | Keeps code on Python 3.12 idioms |
+| `B` | bugbear: mutable defaults, `except:` that swallows everything | Common Python traps |
+| `SIM` | code that has a simpler form | Shorter, clearer code |
+| `RUF` | Ruff's own checks, such as ambiguous Unicode characters | Hidden characters in text and data |
+
+Add a rule set only after the code already passes it. Silence one line with
+`# noqa: <code>` and a reason, never a whole file.
 
 ## Naming
 

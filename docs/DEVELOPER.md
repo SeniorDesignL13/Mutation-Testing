@@ -150,8 +150,9 @@ Components come from [PrimeVue 4](https://v4.primevue.org/) and need no imports.
   `docker compose exec ollama ollama pull llama3.2`. Python code in Docker
   reaches it at `http://ollama:11434`. Code on your machine uses `http://localhost:11434`.
   Judging with a local model: [docs/ollama.md](ollama.md).
-- **spaCy models** are listed in `pyproject.toml` under `[tool.uv.sources]`
-  (see `en-core-web-sm`). Add new ones there. Don't use `spacy download`.
+- **spaCy models** are wheels kept in `vendor/spacy-models/` and listed in `pyproject.toml`
+  under `[tool.uv.sources]` (see `en-core-web-sm`). Add new ones the same way
+  ([how](../vendor/spacy-models/README.md)). Don't use `spacy download`.
 - **Tests never call a real LLM.** They replay recorded judge scores, so they're free and
   work offline, and CI refuses to run any that would. See [Record and replay](fixtures.md).
 

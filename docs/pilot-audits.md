@@ -355,6 +355,13 @@ scorings per config, and no run is blocked by them. **Recommendation.** Not a bl
 decide whether the adapter should keep such a scoring (with the verdict count capped) instead of
 failing it, and list the failures in the study's write-up.
 
+**Resolved (MTLJ-105).** The adapter now keeps such a scoring: it returns the score with no
+verdict counts instead of failing ([results.md](results.md), "Verdict counts"). A live re-run of
+the default-config pilot (20 records, N = 5, `gpt-4o-mini`) on 2026-12-14 finished 785 of 785
+scorings with 0 verdict-count errors. One scoring (`mut_bcb7fc0b5fa146d7`) returned more verdicts
+than claims and was kept without counts, as intended. Eight transient connection errors were
+retried successfully. It cost $0.47.
+
 ### 5. The runtime is now measured (resolved, one open question)
 
 The offline latency held up live: 8.89 s mean (default) and 8.52 s (penalized) against 8.46 s in
