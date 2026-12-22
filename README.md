@@ -195,6 +195,7 @@ absolute path rather than copied; `originals.jsonl` holds the exact records the 
 - **[Operators](docs/operators.md)**: every mutation, what it changes, and its validity checks
 - **[Audit results](docs/results.md)**: what a run leaves behind and the `results.json` format
 - **[Metrics](docs/metrics.md)**: how detection rates, noise and intervals are computed
+- **[Human validation sampling](docs/validation.md)**: drawing the sample reviewers label
 
 ## Contributing
 
