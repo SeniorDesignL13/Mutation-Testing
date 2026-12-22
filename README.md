@@ -123,6 +123,13 @@ doesn't start over: `uv run mtlj audit resume runs/example` scores only what's m
 with the results an uninterrupted run would have given (see
 [Resuming a run](docs/results.md#resuming-a-run)).
 
+Every score a judge returns is also kept in a response cache, `runs/response-cache.sqlite`, so
+running the same audit again, or one with a single operator changed, pays only for the calls no
+earlier run made. The run prints its hit rate. `--no-cache` calls the judge for every scoring,
+`--refresh-cache` calls it for every scoring and keeps the new scores, and `--cache FILE` uses
+another file. To clear the cache, delete the file. See
+[The response cache](docs/results.md#the-response-cache).
+
 ## Audit your own judge
 
 Wrap your judge in a small Python class with a `score_raw(input, output, context)` method that

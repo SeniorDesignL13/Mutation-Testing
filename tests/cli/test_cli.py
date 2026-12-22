@@ -829,3 +829,135 @@ def test_a_run_whose_directory_is_taken_mid_start_exits_2(stub_judge, tmp_path: 
     assert result.exit_code == 2
     assert "in use by another mtlj process" in result.stderr
     assert "Traceback" not in result.output
+
+
+# --------------------------------------------------
+# The response cache (MTLJ-103)
+# --------------------------------------------------
+
+
+class CacheableJudge(CallableJudge):
+    """A CallableJudge the cache accepts: its scores come from the text alone."""
+
+    def cache_settings(self):
+        return {"score": "text_score"}
+
+
+def cacheable_judge() -> CallableJudge:
+    lock = threading.Lock()
+    calls = [0]
+
+    def scoring(input, output, context):
+        with lock:
+            calls[0] += 1
+        return text_score(input, output, context)
+
+    judge = CacheableJudge(scoring, name="stub", model="m", version="1")
+    judge.calls = calls  # type: ignore[attr-defined]
+    return judge
+
+
+def test_audit_run_caches_by_default_so_a_rerun_calls_nothing(
+    monkeypatch, tmp_path: Path, response_cache_in_tmp: Path
+) -> None:
+    first = cacheable_judge()
+    use_judge(monkeypatch, first)
+    result = runner.invoke(app, audit_args(tmp_path / "a"))
+    assert result.exit_code == 0, result.output
+    total = read_results(tmp_path / "a" / "run").run.scorings.total
+    assert first.calls[0] == total
+    assert response_cache_in_tmp.is_file()
+    assert f"0 of {total} scorings answered from it (0.0% hit rate)" in result.stdout
+
+    second = cacheable_judge()
+    use_judge(monkeypatch, second)
+    result = runner.invoke(app, audit_args(tmp_path / "b"))
+
+    assert result.exit_code == 0, result.output
+    assert second.calls[0] == 0
+    assert f"{total} of {total} scorings answered from it (100.0% hit rate)" in result.stdout
+
+
+def test_no_cache_calls_the_judge_and_writes_no_cache(
+    monkeypatch, tmp_path: Path, response_cache_in_tmp: Path
+) -> None:
+    judge = cacheable_judge()
+    use_judge(monkeypatch, judge)
+
+    result = runner.invoke(app, audit_args(tmp_path, "--no-cache"))
+
+    assert result.exit_code == 0, result.output
+    assert judge.calls[0] > 0
+    assert not response_cache_in_tmp.exists()
+    assert "Response cache" not in result.stdout
+
+
+def test_cache_option_names_the_file_and_refresh_calls_again(monkeypatch, tmp_path: Path) -> None:
+    path = tmp_path / "mine.sqlite"
+    use_judge(monkeypatch, cacheable_judge())
+    assert runner.invoke(app, audit_args(tmp_path / "a", "--cache", str(path))).exit_code == 0
+    assert path.is_file()
+
+    judge = cacheable_judge()
+    use_judge(monkeypatch, judge)
+    result = runner.invoke(app, audit_args(tmp_path / "b", "--cache", str(path), "--refresh-cache"))
+
+    assert result.exit_code == 0, result.output
+    assert judge.calls[0] == read_results(tmp_path / "b" / "run").run.scorings.total
+    assert "refreshing" in result.stdout
+
+
+@pytest.mark.parametrize("other", [["--cache", "x.sqlite"], ["--refresh-cache"]])
+def test_no_cache_with_another_cache_option_is_a_usage_error(
+    stub_judge, tmp_path: Path, other: list[str]
+) -> None:
+    result = runner.invoke(app, audit_args(tmp_path, "--no-cache", *other))
+
+    assert result.exit_code == 2
+    assert "--no-cache" in click.unstyle(result.output)
+    assert not (tmp_path / "run").exists()
+
+
+def test_a_judge_that_cant_be_cached_runs_without_the_default_cache(
+    stub_judge, tmp_path: Path, response_cache_in_tmp: Path
+) -> None:
+    result = runner.invoke(app, audit_args(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert "running without the response cache" in result.stderr
+    assert not response_cache_in_tmp.exists()
+
+
+def test_a_judge_that_cant_be_cached_exits_2_when_a_cache_is_asked_for(
+    stub_judge, tmp_path: Path
+) -> None:
+    result = runner.invoke(app, audit_args(tmp_path, "--cache", str(tmp_path / "c.sqlite")))
+
+    assert result.exit_code == 2
+    assert "can't be cached" in result.stderr
+    assert not (tmp_path / "run").exists()
+
+
+def test_a_resume_answers_missing_scorings_from_the_cache(monkeypatch, tmp_path: Path) -> None:
+    use_judge(monkeypatch, cacheable_judge())
+    assert runner.invoke(app, audit_args(tmp_path / "whole")).exit_code == 0
+    total = read_results(tmp_path / "whole" / "run").run.scorings.total
+
+    # The same audit again, stopped by a judge that is down from its first call.
+    down = CacheableJudge(text_judge(fail_after=0).score_fn, name="stub", model="m", version="1")
+    use_judge(monkeypatch, down)
+    stopped = runner.invoke(app, audit_args(tmp_path, "--refresh-cache"))
+    assert stopped.exit_code == 1
+
+    judge = cacheable_judge()
+    use_judge(monkeypatch, judge)
+    result = runner.invoke(app, resume_args(tmp_path, "--retry-errors", "all"))
+
+    assert result.exit_code == 0, result.output
+    assert judge.calls[0] == 0
+    assert "100.0% hit rate" in result.stdout
+    rows = (tmp_path / "run" / "evaluations.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == total
+    assert (tmp_path / "run" / "results.json").read_bytes() == (
+        tmp_path / "whole" / "run" / "results.json"
+    ).read_bytes()
