@@ -15,6 +15,9 @@ A detection rate belongs to a judge *and* its config, so each name is audited an
 separately. Each result records the judge's name, model and library version, and for an Ollama
 model the exact weights it was served with.
 
+The study audits all three on Llama 3.1 8B through Ollama. [The judge population](judge-population.md)
+says why these judges, and pins their versions and model.
+
 ## Ragas faithfulness versus DeepEval's
 
 Both score "how much of the answer does the context support" from 0 to 1, as a share of the
