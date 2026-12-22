@@ -33,6 +33,9 @@ Part A is reproducible with no key:
 uv run python scripts/pilot_analysis.py all
 ```
 
+The replay always gives the numbers below. The corpus-v1 counts were made with the operators as
+they were at the pilot, so generating them again now gives different ones.
+
 `scripts/pilot_analysis.py` writes `runs/pilot-gold-replay/` (git-ignored) and the summary data
 in [`docs/pilot/`](pilot/): `corpus_v1_generation.json`, `replay_run.json`, `summary.json`,
 `per_text.csv`. Part B needs a key and spends money (see "Part B: live pilots" for the commands);
@@ -44,8 +47,9 @@ its summary is `live_summary.json`, written by `scripts/pilot_analysis.py live`.
 scored by `run_judge_sync` with a `FixtureStore` as the cache, then `build_results` and
 `write_results`, exactly as `mtlj audit run` does. The judge is never called. The result is a
 normal run directory: 765 scorings, 0 failed, and a `results.json` (noise floor 0.030). The
-script also checks that today's operators still make the same 133 mutants as the saved ones
-(they do), which also gives the 67 skipped mutants the fixtures don't save.
+script uses the saved mutants as they were recorded, not ones made by today's operators, so later
+changes to the operators, the default battery or the validity filter don't affect it. The 67
+skipped mutants, which the fixtures don't save, are worked out from the saved ones.
 
 **Latency.** Each replayed evaluation keeps the `latency_ms` of the call that was recorded. That
 is the only latency data offline, so everything below is only as good as one recording session

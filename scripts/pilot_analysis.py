@@ -1,6 +1,9 @@
 """Pilot-audit analysis for MTLJ-89: size the full study offline, from recorded scores.
 
-Reproduce every number in docs/pilot-audits.md (no network, no API key), from the repo root:
+Reproduce the numbers in docs/pilot-audits.md (no network, no API key), from the repo root.
+``replay`` and ``analyze`` use the recorded pilot, so they always give the same rates and counts.
+``plan`` generates with today's operators, so its counts differ from the page's once an operator
+or the validity filter has changed since:
 
     python -m uv run python scripts/pilot_analysis.py plan      # ~4 min: corpus-v1 scoring counts
     python -m uv run python scripts/pilot_analysis.py replay    # ~15 s: gold-set run dir, offline
@@ -10,7 +13,7 @@ Reproduce every number in docs/pilot-audits.md (no network, no API key), from th
 
 Stages:
 
-* ``plan``: generates mutants for all 919 corpus-v1 records with the default battery, and with
+* ``plan``: generates mutants for all 919 corpus-v1 records with the pilot's battery, and with
   ``numeric_perturbation`` (0.2 / 0.6 / 1.0) on top, and counts planned scorings and skips.
   Writes ``docs/pilot/corpus_v1_generation.json``. Generation is local and calls no judge.
 * ``replay``: replays ``tests/fixtures/judge/deepeval-faithfulness.jsonl`` through the real
@@ -50,6 +53,15 @@ FIXTURES = ROOT / "tests" / "fixtures"
 SCORES = FIXTURES / "judge" / "deepeval-faithfulness.jsonl"
 GOLD = FIXTURES / "gold-set"
 
+# The default battery when the pilot was recorded. Pinned, since the default has changed since
+# then (it now includes numeric perturbation, which ``plan`` counts separately).
+PILOT_BATTERY = {
+    "verbosity_padding": (0.125, 0.25, 0.5, 1.0),
+    "reformat_to_bullets": (1.0,),
+    "reformat_to_markdown": (1.0,),
+    "reformat_to_prose": (1.0,),
+    "entity_swap": (0.2, 0.6, 1.0),
+}
 NUMERIC_INTENSITIES = (0.2, 0.6, 1.0)
 SAMPLES = 5
 # README: "115 scorings ... under 15 cents with gpt-4o-mini". An upper bound, not a measurement.
@@ -62,13 +74,13 @@ README_COST_PER_SCORING = 0.15 / 115
 def _generate_chunk(args):
     """Generate for one chunk of records in a worker. Returns counts only."""
     records, which = args
-    from mtlj.engine.generator import BatteryItem, default_battery, generate_mutants
+    from mtlj.engine.generator import BatteryItem, generate_mutants
     from mtlj.operators.registry import get_operator
 
     if which == "numeric":
         battery = [BatteryItem(get_operator("numeric_perturbation"), NUMERIC_INTENSITIES)]
     else:
-        battery = default_battery()
+        battery = [BatteryItem(get_operator(name), xs) for name, xs in PILOT_BATTERY.items()]
     gen = generate_mutants(records, battery, base_seed=0)
     muts = Counter((m.operator_name, m.intensity) for m in gen.mutants)
     skips = Counter((s.operator_name, s.intensity, s.reason) for s in gen.skipped)
@@ -202,10 +214,49 @@ def _dir_bytes(path: Path) -> dict[str, int]:
     return {p.name: p.stat().st_size for p in sorted(path.iterdir()) if p.is_file()}
 
 
+def recorded_generation():
+    """The pilot's generation as it was recorded, whatever today's operators would make.
+
+    The skipped mutants weren't saved, but they follow from the saved ones: every record and
+    intensity of the battery without a mutant was skipped. If the record has a mutant of that
+    operator at a lower intensity, the edit was possible and only repeated its dose. Otherwise
+    the operator changed nothing.
+    """
+    from mtlj.engine.fixtures import load_inputs
+    from mtlj.engine.generator import (
+        NO_CHANGE,
+        REPEATED_DOSE,
+        GenerationResult,
+        SkippedMutant,
+        derive_seed,
+    )
+    from mtlj.operators.registry import get_operator
+
+    records, mutants = load_inputs(GOLD)
+    made = {(m.record_id, m.operator_name, m.intensity) for m in mutants}
+    skipped = []
+    for record in records:
+        for name, intensities in PILOT_BATTERY.items():
+            for x in intensities:
+                if (record.record_id, name, x) in made:
+                    continue
+                repeated = any((record.record_id, name, y) in made for y in intensities if y < x)
+                reason = REPEATED_DOSE if repeated else NO_CHANGE
+                seed = derive_seed(0, record.record_id, name, x)
+                skipped.append(SkippedMutant(record.record_id, name, x, seed, reason))
+    return GenerationResult(
+        records,
+        mutants,
+        skipped,
+        battery={name: list(xs) for name, xs in PILOT_BATTERY.items()},
+        families={name: get_operator(name).metadata.family for name in PILOT_BATTERY},
+    )
+
+
 def stage_replay() -> None:
     from mtlj.engine.audit import EVALUATIONS_FILE
-    from mtlj.engine.fixtures import FixtureStore, load_inputs
-    from mtlj.engine.generator import default_battery, generate_mutants, write_generation
+    from mtlj.engine.fixtures import FixtureStore
+    from mtlj.engine.generator import write_generation
     from mtlj.engine.results import build_results, format_summary, write_results
     from mtlj.engine.runner import JsonlSink, read_evaluations, run_judge_sync
     from mtlj.judges.deepeval.faithfulness import DeepEvalFaithfulnessJudge
@@ -213,13 +264,7 @@ def stage_replay() -> None:
     if RUN_DIR.exists() and any(RUN_DIR.iterdir()):
         sys.exit(f"{RUN_DIR} is not empty; delete it to replay again")
 
-    records, mutants = load_inputs(GOLD)
-    # The skipped list isn't saved with the fixtures, so make it again. The saved mutants are
-    # what was scored; the check proves today's operators still make the same ones.
-    generation = generate_mutants(records, default_battery(), base_seed=0)
-    assert {m.mutant_id for m in generation.mutants} == {m.mutant_id for m in mutants}
-    saved = {m.mutant_id: m for m in mutants}
-    generation.mutants = [saved[m.mutant_id] for m in generation.mutants]
+    generation = recorded_generation()
 
     def refuse(input, output, passages):
         raise AssertionError("replay must not call the judge")
@@ -320,8 +365,6 @@ def _verdicts_at(originals, mutants_by_group, subset, alpha=0.05):
 
 
 def stage_analyze() -> None:
-    from mtlj.engine.generator import default_battery  # noqa: F401  (import check)
-
     evals = _load(RUN_DIR / "evaluations.jsonl")
     mutants = {m["mutant_id"]: m for m in _load(RUN_DIR / "mutants.jsonl")}
     skipped = _load(RUN_DIR / "skipped.jsonl")
