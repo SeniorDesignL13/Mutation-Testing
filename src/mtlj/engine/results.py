@@ -68,6 +68,7 @@ from mtlj.stats.dose_response import DoseResponse, fit_operators
 from mtlj.stats.paired import effect_size, paired_delta
 from mtlj.stats.spurious import SpuriousSensitivity, spurious_sensitivity
 from mtlj.stats.variance import Condition, condition_variances
+from mtlj.stats.verdict_shift import MutantVerdicts, VerdictShift, verdict_shift, yes_share
 
 # The format's version. read_results rejects every other one. Bump it only for a breaking change:
 # a field removed, renamed or given a new meaning. A new field doesn't bump it: older readers
@@ -214,11 +215,38 @@ class _Rate(_Model):
         return self.wilson_ci
 
 
+class VerdictShiftResult(_Model):
+    """Verdict shift without score drop (``mtlj.stats.verdict_shift``): mutants detection rate
+    misses whose share of "yes" verdicts still dropped beyond noise.
+
+    ``rate`` is ``shifted`` over ``testable``, with its Wilson interval, None when nothing is
+    testable. ``missed`` and ``detected`` split ``testable`` by the score's own verdict.
+    ``excluded`` counts the mutants the score could test but verdicts couldn't. ``sigma`` and
+    ``tau`` are the yes share's noise floor and threshold.
+    """
+
+    rate: float | None
+    wilson_ci: Interval | None
+    shifted: int
+    missed: int
+    detected: int
+    testable: int
+    excluded: dict[str, int]
+    sigma: float
+    tau: float
+    n_samples: int
+
+
 class DetectionResult(_Rate):
-    """Detection rate of a degrading operator's mutants."""
+    """Detection rate of a degrading operator's mutants.
+
+    ``verdict_shift`` is None when the judge reports no verdict counts, and in files written
+    before it existed.
+    """
 
     metric: Literal["detection_rate"] = "detection_rate"
     detected: int
+    verdict_shift: VerdictShiftResult | None = None
 
 
 class SpuriousResult(_Rate):
@@ -362,7 +390,26 @@ def headline_interval(
     return BOOTSTRAP if testable >= BOOTSTRAP_HEADLINE_MIN and has_bootstrap else WILSON
 
 
-def _result(rate: Rate, test: CorrectedTest | None) -> DetectionResult | SpuriousResult:
+def _shift(shift: VerdictShift | None) -> VerdictShiftResult | None:
+    if shift is None:
+        return None
+    return VerdictShiftResult(
+        rate=shift.rate,
+        wilson_ci=shift.ci,
+        shifted=shift.shifted,
+        missed=shift.missed,
+        detected=shift.detected,
+        testable=shift.testable,
+        excluded={reason.value: count for reason, count in shift.excluded.items()},
+        sigma=shift.sigma,
+        tau=shift.tau,
+        n_samples=shift.n_samples,
+    )
+
+
+def _result(
+    rate: Rate, test: CorrectedTest | None, shift: VerdictShift | None = None
+) -> DetectionResult | SpuriousResult:
     """``rate`` as stored in the file. ``test`` is None when the binomial test is left out."""
     delta = paired_delta(rate.outcomes)
     tested = test is not None and test.p_value is not None
@@ -385,7 +432,7 @@ def _result(rate: Rate, test: CorrectedTest | None) -> DetectionResult | Spuriou
         "above_chance_corrected": test.significant_corrected if tested else None,
     }
     if isinstance(rate, DetectionRate):
-        return DetectionResult(**fields, detected=rate.detected)
+        return DetectionResult(**fields, detected=rate.detected, verdict_shift=_shift(shift))
     return SpuriousResult(
         **fields, flagged=rate.flagged, penalized=rate.penalized, rewarded=rate.rewarded
     )
@@ -444,26 +491,53 @@ def operator_families(generation: GenerationResult) -> dict[str, OperatorFamily]
     return families
 
 
+Group = tuple[str, float]
+
+
 def _group_mutants(
-    generation: GenerationResult, scores: dict[str, list[float]]
-) -> dict[tuple[str, float], list[MutantScores]]:
-    """Every mutant by (operator, intensity), with what ``skipped`` holds of them.
+    generation: GenerationResult,
+    scores: dict[str, list[float]],
+    shares: dict[str, Sequence[float] | None],
+) -> tuple[dict[Group, list[MutantScores]], dict[Group, list[MutantVerdicts]]]:
+    """Every mutant by (operator, intensity), with what ``skipped`` holds of them, and each
+    mutant's yes shares in the same order.
 
     Unchanged mutants are skipped before scoring, so without them here the no-change count
     the metrics report would always be 0.
     """
-    groups: dict[tuple[str, float], list[MutantScores]] = defaultdict(list)
+    groups: dict[Group, list[MutantScores]] = defaultdict(list)
+    verdicts: dict[Group, list[MutantVerdicts]] = defaultdict(list)
     for operator, intensities in generation.battery.items():
         for intensity in intensities:
             groups[(operator, intensity)] = []
+            verdicts[(operator, intensity)] = []
     for mutant in generation.mutants:
         key = (mutant.operator_name, mutant.intensity)
         groups[key].append(MutantScores(mutant.record_id, scores.get(mutant.mutant_id, [])))
+        verdicts[key].append(MutantVerdicts(mutant.record_id, shares.get(mutant.mutant_id)))
     for skipped in generation.skipped:
         if skipped.reason == NO_CHANGE:
             key = (skipped.operator_name, skipped.intensity)
             groups[key].append(MutantScores(skipped.record_id, [], changed=False))
-    return groups
+            verdicts[key].append(MutantVerdicts(skipped.record_id, None))
+    return groups, verdicts
+
+
+def _yes_shares(evaluations: Sequence[Evaluation]) -> dict[str, Sequence[float] | None]:
+    """Each scored text's yes shares, by target id (an original's is its record id).
+
+    A text is None when any of its successful scorings has no usable verdict counts: the judge
+    reports none, or more verdicts than claims came back. Its mean would mix scorings that
+    can't be compared.
+    """
+    series: dict[str, list[float | None]] = defaultdict(list)
+    for e in evaluations:
+        if e.status == OK:
+            series[e.target_id].append(yes_share(e.verdict_yes, e.verdict_borderline, e.verdict_no))
+    return {
+        target: None if any(v is None for v in values) else [v for v in values if v is not None]
+        for target, values in series.items()
+    }
 
 
 def _rejection(rate: RejectionRate | None) -> RejectionResult | None:
@@ -482,9 +556,11 @@ def _operator_results(
     generation: GenerationResult,
     originals: dict[str, list[float]],
     scores: dict[str, list[float]],
+    shares: dict[str, Sequence[float] | None],
     alpha: float,
 ) -> tuple[list[OperatorResult], CorrectionInfo]:
-    groups = _group_mutants(generation, scores)
+    groups, verdicts = _group_mutants(generation, scores, shares)
+    original_shares = {r.record_id: shares.get(r.record_id) for r in generation.originals}
     families = operator_families(generation)
     crashes = Counter(s.operator_name for s in generation.skipped if s.reason == OPERATOR_ERROR)
     rejections = generation.rejection_rates()
@@ -504,6 +580,12 @@ def _operator_results(
         }
     )
 
+    def shift(group: Sequence[MutantVerdicts], rate: Rate) -> VerdictShift | None:
+        # Only degrading operators have a detection rate to read the verdicts against.
+        if not isinstance(rate, DetectionRate):
+            return None
+        return verdict_shift(rate, original_shares, group, alpha)
+
     results = []
     for operator in operators:
         family = families[operator]
@@ -511,10 +593,12 @@ def _operator_results(
         if len(intensities) == 1:
             # Nothing to pool: the overall figure is the one intensity's, test included.
             key = (operator, intensities[0])
-            overall = _result(rates[key], correction.tests[key])
+            overall = _result(rates[key], correction.tests[key], shift(verdicts[key], rates[key]))
         else:
             pooled = [m for intensity in intensities for m in groups[(operator, intensity)]]
-            overall = _result(_rate(family, originals, pooled, alpha), None)
+            pooled_verdicts = [m for i in intensities for m in verdicts[(operator, i)]]
+            pooled_rate = _rate(family, originals, pooled, alpha)
+            overall = _result(pooled_rate, None, shift(pooled_verdicts, pooled_rate))
         results.append(
             OperatorResult(
                 operator=operator,
@@ -527,7 +611,9 @@ def _operator_results(
                         intensity=intensity,
                         repeated_doses=repeated[(operator, intensity)],
                         result=_result(
-                            rates[(operator, intensity)], correction.tests[(operator, intensity)]
+                            rates[(operator, intensity)],
+                            correction.tests[(operator, intensity)],
+                            shift(verdicts[(operator, intensity)], rates[(operator, intensity)]),
                         ),
                     )
                     for intensity in intensities
@@ -639,7 +725,9 @@ def build_results(
     )
     if status != COMPLETE:
         return AuditResults(run=run, noise=None, operators=[], correction=None, variance=None)
-    operators, correction = _operator_results(generation, originals, scores, alpha)
+    operators, correction = _operator_results(
+        generation, originals, scores, _yes_shares(evaluations), alpha
+    )
     return AuditResults(
         run=run,
         noise=Noise(sigma=noise_floor(originals.values()), n_originals=measurable),
@@ -719,6 +807,31 @@ def _repeated(count: int) -> str:
     return f", {count} repeated doses left out" if count else ""
 
 
+def _shift_line(label: str, result: DetectionResult) -> str | None:
+    shift = result.verdict_shift
+    if shift is None:
+        return None
+    line = f"{label}: {_percent(shift.rate)}"
+    if shift.wilson_ci is not None:
+        line += f" [{shift.wilson_ci[0]:.1%}, {shift.wilson_ci[1]:.1%}] (Wilson)"
+    line += f", {shift.shifted}/{shift.testable} shifted, {shift.missed} missed by score"
+    excluded = ", ".join(f"{reason} {n}" for reason, n in shift.excluded.items() if n)
+    return line + (f", excluded {excluded}" if excluded else "")
+
+
+def _shift_lines(operator: OperatorResult) -> list[str]:
+    """Verdict shift without score drop, overall and at each intensity."""
+    assert isinstance(operator.overall, DetectionResult)
+    pairs = [("verdict shift", operator.overall)]
+    pairs += [
+        (f"verdict shift at {i.intensity:g}", i.result)
+        for i in operator.by_intensity
+        if isinstance(i.result, DetectionResult)
+    ]
+    lines = [_shift_line(label, result) for label, result in pairs]
+    return ["    " + line for line in lines if line is not None]
+
+
 def _dose_line(curve: DoseResponseResult) -> str:
     if curve.onset is None:
         return "dose-response: no response at the tested intensities"
@@ -795,6 +908,8 @@ def format_summary(results: AuditResults) -> str:
                 + _repeated(i.repeated_doses)
                 for i in operator.by_intensity
             ]
+            if isinstance(operator.overall, DetectionResult):
+                lines += _shift_lines(operator)
             if operator.dose_response is not None:
                 lines.append("    " + _dose_line(operator.dose_response))
     return "\n".join(lines)
