@@ -8,6 +8,8 @@
 # - Some upgrades are never proposed, because we do them on purpose:
 #   Python / Node / Postgres versions (set in several places at once),
 #   uv (pinned in the Dockerfile and CI), and PrimeVue majors (paid license).
+# - DeepEval is held at the version the study audits (docs/judge-population.md).
+#   Remove that ignore once the full audit is done (MTLJ-86).
 # - TypeScript 7 is held back until typescript-eslint supports it (it crashes
 #   ESLint). Remove that ignore once @typescript-eslint's peer range allows 7.
 version: 2
@@ -20,6 +22,8 @@ updates:
     groups:
       python-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "deepeval"
 
   - package-ecosystem: npm
     directory: /frontend
