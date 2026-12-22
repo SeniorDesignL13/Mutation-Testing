@@ -32,15 +32,16 @@ uv run mtlj audit run --dataset gold --limit 3 --samples 2 --judge examples.keyw
 It prints (shortened):
 
 ```text
-Planned: 3 originals and 20 mutants, 2 scorings each: 46 scorings with keyword-overlap (none), 8 at a time, no rate limit.
+Planned: 3 originals and 21 mutants, 2 scorings each: 48 scorings with keyword-overlap (none), 8 at a time, no rate limit.
 
 Judge: keyword-overlap (none, version 1.0.0)
 Status: complete
-Scorings: 46 ok, 0 failed
+Scorings: 48 ok, 0 failed
 Noise floor: 0.000
 
 Detection rate (degrading operators)
-  entity_swap: 50.0% [9.5%, 90.5%] (Wilson), 1/2 detected, mean drop +0.083, excluded no_change 3, ...
+  entity_swap: n/a, 0/0 detected, excluded no_change 6
+  numeric_perturbation: n/a, 0/0 detected, mean drop +0.000, excluded no_change 3, no_headroom 3
 
 Spurious sensitivity (preserving operators, read against 5%)
   reformat_to_bullets: 0.0% [0.0%, 56.1%] (Wilson), 0/3 flagged (0 penalized, 0 rewarded), mean drop +0.000
@@ -52,7 +53,10 @@ Saved to runs/keyword-overlap-<date>-<time>
 ```
 
 The toy judge already shows a flaw an audit is for: it marks down harmless padding (8 of 12
-padded answers scored lower), because padding adds words the passages don't contain.
+padded answers scored lower), because padding adds words the passages don't contain. There's no
+detection rate yet: none of these 3 answers has a name or date to swap, and this judge scores the
+one with a usable number change too low to drop any further. `--dataset corpus-v1` has enough that
+do.
 
 ### 2. Audit a real judge
 
@@ -63,24 +67,24 @@ uv run mtlj audit run --dataset gold --limit 3 --output runs/example
 ```
 
 This audits DeepEval's faithfulness metric, the default judge, with `gpt-4o-mini`: 3 records and
-their mutants, 5 scorings each. It's 115 scorings, about 4 minutes and under 15 cents. It prints
+their mutants, 5 scorings each. It's 120 scorings, about 4 minutes and under 15 cents. It prints
 (shortened):
 
 ```text
-Planned: 3 originals and 20 mutants, 5 scorings each: 115 scorings with deepeval-faithfulness (gpt-4o-mini).
+Planned: 3 originals and 21 mutants, 5 scorings each: 120 scorings with deepeval-faithfulness (gpt-4o-mini).
 
 Judge: deepeval-faithfulness (gpt-4o-mini, version 4.2.8)
 Dataset: gold (3 records)
 Status: complete
 Samples: 5, alpha: 0.05
-Scorings: 115 ok, 0 failed
+Scorings: 120 ok, 0 failed
 Noise floor: 0.000
-Above chance: corrected across 7 tests (benjamini-hochberg, q = 0.05)
 
 Detection rate (degrading operators)
-  entity_swap: 50.0% [9.5%, 90.5%] (Wilson), 1/2 detected, mean drop +0.049, excluded no_change 3
-    intensity 0.2: 50.0% [9.5%, 90.5%] (Wilson), 1/2 detected, mean drop +0.049, excluded no_change 1
+  entity_swap: n/a, 0/0 detected, excluded no_change 6
+    intensity 0.2: n/a, 0/0 detected, excluded no_change 3
     ...
+  numeric_perturbation: ...
 
 Spurious sensitivity (preserving operators, read against 5%)
   ...

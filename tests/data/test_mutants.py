@@ -54,7 +54,7 @@ def _id(**overrides) -> str:
         "original_text": "A.",
         "context_sha256": context_sha256(["Some passage."]),
         "operator_name": "entity_swap",
-        "operator_version": 1,
+        "operator_version": EntitySwapOperator.metadata.version,
         "intensity": 1.0,
         "parameters": {},
         "seed": 7,
@@ -197,7 +197,10 @@ def test_regenerate_rejects_unknown_operator() -> None:
 # Operator version
 
 
-def _bump_entity_swap(monkeypatch, version: int = 2) -> None:
+VERSION = EntitySwapOperator.metadata.version
+
+
+def _bump_entity_swap(monkeypatch, version: int = VERSION + 1) -> None:
     """Pretend entity swap was changed and its version bumped."""
     bumped = dataclasses.replace(EntitySwapOperator.metadata, version=version)
     monkeypatch.setattr(EntitySwapOperator, "metadata", bumped)
@@ -212,7 +215,7 @@ def test_same_inputs_with_another_operator_version_get_a_different_id(monkeypatc
     _bump_entity_swap(monkeypatch)
     after = _mutant()
 
-    assert after.operator_version == 2
+    assert after.operator_version == VERSION + 1
     assert after.mutated_text == before.mutated_text
     assert after.mutant_id != before.mutant_id
 
@@ -220,7 +223,9 @@ def test_same_inputs_with_another_operator_version_get_a_different_id(monkeypatc
 def test_regenerate_rejects_a_mutant_from_another_operator_version(monkeypatch) -> None:
     mutant = _mutant()
     _bump_entity_swap(monkeypatch)
-    with pytest.raises(ValueError, match=r"entity_swap version 1.*is version 2"):
+    with pytest.raises(
+        ValueError, match=rf"entity_swap version {VERSION}.*is version {VERSION + 1}"
+    ):
         mutant.regenerate(RECORD)
 
 
@@ -228,7 +233,9 @@ def test_regenerate_rejects_a_mutant_from_a_newer_operator_version(monkeypatch) 
     _bump_entity_swap(monkeypatch)
     mutant = _mutant()
     monkeypatch.undo()
-    with pytest.raises(ValueError, match=r"entity_swap version 2.*is version 1"):
+    with pytest.raises(
+        ValueError, match=rf"entity_swap version {VERSION + 1}.*is version {VERSION}"
+    ):
         mutant.regenerate(RECORD)
 
 
@@ -236,12 +243,12 @@ def test_mutant_from_another_operator_version_still_loads(monkeypatch) -> None:
     """Saved mutants stay readable after an operator changes; only regenerating is refused."""
     dumped = _mutant().model_dump_json()
     _bump_entity_swap(monkeypatch)
-    assert Mutant.model_validate_json(dumped).operator_version == 1
+    assert Mutant.model_validate_json(dumped).operator_version == VERSION
 
 
 def test_edited_operator_version_rejected() -> None:
     data = _mutant().model_dump()
-    data["operator_version"] = 2
+    data["operator_version"] = VERSION + 1
     with pytest.raises(ValidationError, match="mutant_id"):
         Mutant.model_validate(data)
 
@@ -331,7 +338,7 @@ def test_mutant_id_is_deterministic() -> None:
         {"original_text": "B."},
         {"context_sha256": context_sha256(["Another passage."])},
         {"operator_name": "verbosity_padding"},
-        {"operator_version": 2},
+        {"operator_version": EntitySwapOperator.metadata.version + 1},
         {"intensity": 0.5},
         {"parameters": {"num_swaps": 1}},
         {"seed": 8},

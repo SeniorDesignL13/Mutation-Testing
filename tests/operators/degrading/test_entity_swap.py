@@ -4,8 +4,10 @@ import re
 
 import pytest
 
+from mtlj.data.ragtruth import load_corpus_v1
 from mtlj.operators.base import ExpectedDirection, OperatorFamily
-from mtlj.operators.degrading.entity_swap import EntitySwapOperator
+from mtlj.operators.degrading.entity_swap import MONTHS, EntitySwapOperator
+from mtlj.operators.degrading.entity_types import CITIES, COUNTRIES, ORGANISATIONS, STATES
 
 # (label, answer, context, original entity, replacements that the context offers)
 FIXTURES = [
@@ -109,7 +111,7 @@ def test_provenance_points_at_the_changed_span() -> None:
         assert MULTI_ANSWER[sub["start"] : sub["end"]] == sub["original"]
         assert sub["original"] in sub["claim_sentence"]
         assert sub["claim_sentence"] in MULTI_ANSWER
-        assert sub["replacement_source"] in {"context", "pool", "date_shift"}
+        assert sub["replacement_source"] in {"context", "list", "date_shift"}
 
 
 def test_intensity_controls_number_of_substitutions() -> None:
@@ -151,7 +153,9 @@ def test_entity_ending_in_punctuation_still_matches_the_context() -> None:
         seed=1,
     )
     assert result.changed
-    assert result.details["substitutions"][0]["original"] == "U.S."
+    # "the" goes too, or the answer would say "in the Canada".
+    assert result.details["substitutions"][0]["original"] == "the U.S."
+    assert "the U.S." not in result.mutated_text
     assert result.details["skipped"]["no_context_support"] == 0
 
 
@@ -184,3 +188,132 @@ def test_context_is_parsed_once_however_many_swaps_are_tried(monkeypatch) -> Non
         EntitySwapOperator().apply(MULTI_ANSWER, MULTI_CONTEXT, intensity=intensity, seed=1)
         parses[intensity] = len(calls)
     assert parses[0.2] == parses[1.0] == 1 + len(MULTI_CONTEXT)  # the answer + each passage
+
+
+# --------------------------------------------------
+# only real names, only same-type replacements
+# --------------------------------------------------
+
+
+def swaps(answer: str, context: str | None = None, seed: int = 1) -> list[dict]:
+    """The substitutions at full intensity, with the answer as its own context by default."""
+    result = EntitySwapOperator().apply(answer, [context or answer], intensity=1.0, seed=seed)
+    return result.details["substitutions"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Pat the salmon dry with paper towels.",
+        "Bake for 10 minutes.",
+        "Cook the rice for 20 minutes.",
+        "Right-click the printer and click Delete.",
+        "Preheat the oven to 350 degrees Fahrenheit.",
+        "Mix in the Worcestershire sauce.",
+        "Open the Control Panel and choose Settings.",
+        "DNA stands for Deoxyribonucleic Acid.",
+        "Calcium boils at 1484°C.",
+        "The kingdom began around 1200 BC.",
+        "For Excel 2003, go to the Insert menu.",
+        "The cast included June Whitfield.",
+        "Connect the Ford Ranger to a charger.",
+        "Serve the Boston cream pie cold.",
+        "Apple cider vinegar can be used on the skin.",
+        "The interview with Paris Hilton went well.",
+    ],
+)
+def test_words_that_are_not_swappable_names_are_left_alone(answer) -> None:
+    for seed in range(3):
+        assert swaps(answer, seed=seed) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "original", "same_kind"),
+    [
+        ("The law was passed in Ohio.", "Ohio", STATES),
+        ("The dish comes from Portugal.", "Portugal", COUNTRIES),
+        ("The museum is in the United States.", "the United States", COUNTRIES),
+        ("They moved to Austin, Texas last year.", "Austin", CITIES["Texas"]),
+        ("The form is sent to the IRS every year.", "IRS", ORGANISATIONS["agency"]),
+        ("The phone was made by Samsung.", "Samsung", ORGANISATIONS["electronics"]),
+    ],
+)
+def test_a_list_replacement_is_the_same_kind_of_thing(answer, original, same_kind) -> None:
+    for seed in range(5):
+        [sub] = swaps(answer, seed=seed)
+        assert (sub["original"], sub["replacement_source"]) == (original, "list")
+        assert sub["replacement"] in same_kind
+
+
+def test_a_region_is_not_swapped_away_from_its_city() -> None:
+    """ "Austin, Ohio" would contradict itself rather than the source."""
+    for seed in range(10):
+        assert [s["original"] for s in swaps("They live in Austin, Texas now.", seed=seed)] == [
+            "Austin"
+        ]
+
+
+def test_countries_in_a_list_are_not_read_as_cities() -> None:
+    answer = "It is sold in the United Kingdom, Australia, and New Zealand."
+    for seed in range(10):
+        [sub] = swaps(answer, seed=seed)
+        assert sub["replacement"] in COUNTRIES
+
+
+def test_a_person_is_replaced_by_somebody_else_of_the_same_gender() -> None:
+    context = "Donald Trump spoke first. Donald J. Trump then met Alice Johnson and Peter Marsh."
+    for seed in range(5):
+        [sub] = swaps("Donald Trump spoke first.", context, seed=seed)
+        assert sub["replacement"] == "Peter Marsh"
+
+
+def test_a_surname_alone_counts_when_the_context_names_the_person() -> None:
+    context = "Albert Einstein was born in Ulm. Einstein published the paper."
+    [sub] = swaps("Einstein published the paper.", context)
+    assert (sub["original"], sub["label"]) == ("Einstein", "PERSON")
+
+
+def test_a_new_year_keeps_the_order_of_the_years_in_its_sentence() -> None:
+    answer = "He was president from 1948 to 1956."
+    for seed in range(30):
+        result = EntitySwapOperator().apply(answer, [answer], intensity=0.2, seed=seed)
+        if result.changed:
+            first, last = (int(y) for y in re.findall(r"\d{4}", result.mutated_text))
+            assert first < last
+
+
+def test_a_new_year_is_not_in_the_future_and_stays_in_its_decade() -> None:
+    for seed in range(20):
+        [sub] = swaps("The limit changed in 2023.", seed=seed)
+        assert int(sub["replacement"]) <= 2025
+        [sub] = swaps("In the 1950s he directed, starting in 1954.", seed=seed)[:1]
+        assert all(y.startswith("195") for y in re.findall(r"\d{4}", sub["replacement"]))
+
+
+def test_a_new_month_has_the_day() -> None:
+    for seed in range(20):
+        [sub] = swaps("The latest sunset is on December 31.", seed=seed)
+        month = sub["replacement"].split()[0]
+        assert month in MONTHS
+        assert month not in {"February", "April", "June", "September", "November"}
+
+
+def test_the_pilots_invalid_gold_set_swaps_are_gone() -> None:
+    """docs/pilot-audits.md, Anomaly 1: each of these was swapped by version 1."""
+    bad = {
+        "ragtruth_11868": {"LCD"},
+        "ragtruth_12018": {"Deoxyribonucleic"},
+        "ragtruth_13122": {"Pat"},
+        "ragtruth_13560": {"Worcestershire"},
+        "ragtruth_14922": {"uTorrent"},
+        "ragtruth_17472": {"Folder Tasks", "Windows"},
+        "ragtruth_17592": {"Bilbo", "Hobbit", "Smaug"},
+    }
+    records = {r.record_id: r for r in load_corpus_v1().records}
+    for record_id, words in bad.items():
+        record = records[record_id]
+        for seed in range(3):
+            result = EntitySwapOperator().apply(
+                record.answer, [p.text for p in record.context], intensity=1.0, seed=seed
+            )
+            assert not words & {s["original"] for s in result.details["substitutions"]}
