@@ -14,6 +14,7 @@ runs.
 | Operator | Family | Intensity means | Default levels |
 |---|---|---|---|
 | `verbosity_padding` | preserving | `round(intensity × 400)` filler words | 0.125, 0.25, 0.5, 1.0 |
+| `sentence_reordering` | preserving | `round(intensity × n)` of each run of `n` parallel sentences reordered (at least 2) | not in the default battery |
 | `reformat_to_bullets` | preserving | all or nothing | 1.0 |
 | `reformat_to_markdown` | preserving | all or nothing | 1.0 |
 | `reformat_to_prose` | preserving | all or nothing | 1.0 |
@@ -53,6 +54,55 @@ raises `ClaimChangedError` instead of returning a mutant. Intensity is all or no
 above 0 converts the whole answer, and 0 changes nothing. Prose sent to `reformat_to_prose`, and
 any answer already in the target layout, comes back unchanged. Most corpus answers are prose,
 so `reformat_to_prose` only applies to the few that are lists.
+
+### `sentence_reordering`
+
+Swaps parallel sentences, changing no word: consecutive sentences that share a subject noun,
+such as "Black feathers symbolize mystical wisdom. Gray feathers represent peace." Every sentence stays whole,
+and the spaces and line breaks between sentences stay where they are. A faithfulness judge checks
+each claim against the passages, so it should be indifferent to order.
+
+A sentence only moves when all of these hold. Otherwise it stays in place, and
+`details["kept_in_place"]` says why:
+
+| Rule | Reason recorded |
+|---|---|
+| The [pronoun-reference safety check](#pronoun-reference-safety-check-for-sentence-reordering) lets it move on its own: it doesn't refer back, and the next sentence doesn't refer back to it | `refers back or is referred to` |
+| Stricter than the check: it has no third-person pronoun at all. In "On the first finger, it suggests egotism", the check takes "finger" for the antecedent, but "it" is the ring from the sentence before | `refers back or is referred to` |
+| The answer has no instructions. Steps are done in order, so if any sentence is a verb with no subject ("Preheat the oven."), nothing in the answer moves. spaCy tags some cooking verbs as nouns ("Saute", "Grease"), so one recognized step stands for all | `instruction`, `answer gives steps` |
+| It isn't on a list line (`- `, `* `, `1. `, `a) `...) | `list item` |
+| It doesn't span a line break | `spans a line break` |
+| It's a whole sentence: capital letter or digit first, `.` `!` or `?` last, a verb, and at least three words | `not a whole sentence` |
+| It isn't the opening sentence, which usually introduces what follows | `opening sentence` |
+| Its subject isn't "the" plus a common noun ("The chance of rain is 60%."), which points back like a pronoun | `refers back or is referred to` |
+| It doesn't open with a word that sets it against another sentence ("Conversely", "Other", "Both", "Similarly", "Unlike", "Whereas", "While", "Though", "But") | `refers back or is referred to` |
+| It's in a run of two or more consecutive movable sentences with the same subject noun, plural folded to singular. Sentences move only within their run | `not part of a run of parallel sentences` |
+
+**Intensity** is the share of each run's sentences that are reordered. `round(intensity × n)`
+of a run's `n` sentences are picked at random, and each moves into another picked sentence's
+slot, so none keeps its place. Any intensity above 0 reorders at least two sentences in every
+run. Intensity 0, or an answer with fewer than two movable sentences,
+changes nothing. `details` records the movable sentences, the moves as `[slot, sentence moved
+in]` pairs, the share reordered, and the safety check's summary.
+
+**Coverage.** On corpus-v1 at intensity 1.0, 7 of the 919 answers (under 1%) get a
+reordering, with 24 movable sentences. Narrow coverage is the price of validity.
+
+**Why so narrow (MTLJ-79 review).** Each version was checked by reading every changed answer:
+
+| Version | Answers changed | Meaning kept |
+|---|---|---|
+| Any movable sentence, pronoun check only | 129 | The opening sentence moved in 84; reviewers found answers whose meaning changed |
+| Plus opening sentence and definite subjects held | 38 | 19 kept, 13 changed, 6 borderline |
+| Plus parallel runs only | 9 | 7 kept, 2 changed ("Conversely", "Other copies") |
+| Plus the opening words above (this version) | 7 | 6 kept, 1 borderline |
+
+The meaning changes came from discourse markers, definitions placed after the terms they define,
+chronology, ordinal lists and concluding sentences. Rules on sentence structure can't see these,
+so a rule-based reordering that covers more of the corpus would not reach the 90% validity bar.
+Order-only edits are better made by an operator that understands discourse, or not at all.
+
+It isn't in `default_battery()`: at 7 answers it can't give a rate worth reporting.
 
 ### Pronoun-reference safety check (for sentence reordering)
 
