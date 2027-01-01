@@ -89,7 +89,7 @@ services:
   #   docker compose exec ollama ollama pull qwen2.5:7b-instruct
   # Judging with it: docs/ollama.md.
   ollama:
-    image: ollama/ollama:0.40.18
+    image: ollama/ollama:0.40.26
     profiles: ["models"]
     environment:
       # Longer prompts are cut off silently, so a judge would see half its passages.
